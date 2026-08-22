@@ -429,6 +429,8 @@ Report problems or suggest features through [GitHub Issues](https://github.com/P
 
 Contributions to testing, documentation, code, and real-world usage guidance are welcome. If PackingProof is useful to you, consider starring the repository so more sellers can discover it.
 
+Before submitting code, documentation, or other project material, read the [Contribution Guide](CONTRIBUTING.md) and [Contributor License Agreement](CLA.md). Opening a pull request alone is not acceptance; non-maintainer contributors must affirmatively agree as instructed in the pull request.
+
 ### License
 
 PackingProof is open source under the [AGPL-3.0 License](LICENSE).

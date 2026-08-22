@@ -1,0 +1,98 @@
+name: CLA
+
+"on":
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  statuses: write
+
+concurrency:
+  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  agreement:
+    name: Contributor agreement
+    if: (github.event_name == 'pull_request_target' || github.event.issue.pull_request != null) && github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify CLA acceptance
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        env:
+          CLA_VERSION: "1.0"
+          CLA_EXEMPT_USERS: "m-RNA,dependabot[bot],github-actions[bot],renovate[bot]"
+        with:
+          script: |
+            const marker = '<!-- packingproof-cla-check -->';
+            const version = process.env.CLA_VERSION;
+            const acceptance = `I have read and agree to the PackingProof Contributor License Agreement v${version}.`;
+            const exemptUsers = new Set(
+              process.env.CLA_EXEMPT_USERS.split(',').map(value => value.trim()).filter(Boolean)
+            );
+            const pullNumber = context.payload.pull_request?.number ?? context.payload.issue?.number;
+            if (!pullNumber) {
+              core.setFailed('Unable to resolve the pull request number');
+              return;
+            }
+
+            const { data: pull } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pullNumber,
+            });
+            const author = pull.user.login;
+            const exempt = exemptUsers.has(author);
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pullNumber,
+              per_page: 100,
+            });
+            const accepted = exempt || comments.some(comment =>
+              comment.user?.login === author && comment.body?.trim() === acceptance
+            );
+
+            const botComment = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' && comment.body?.includes(marker)
+            );
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            await github.rest.repos.createCommitStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              sha: pull.head.sha,
+              state: accepted ? 'success' : 'failure',
+              context: 'CLA / agreement',
+              description: accepted ? `CLA v${version} accepted` : `CLA v${version} acceptance required`,
+              target_url: runUrl,
+            });
+
+            const body = accepted
+              ? `${marker}\n✅ CLA v${version} 检查已通过${exempt ? '（项目维护者或自动化账号）' : `，签署账号：@${author}`}\n\n贡献者保留版权，详细授权范围见 [CLA v${version}](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/main/CLA.md)`
+              : `${marker}\n⚠️ @${author}，合并前需要明确接受 [PackingProof CLA v${version}](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/main/CLA.md)\n\n请由 PR 作者发表以下完整且未经修改的评论：\n\n\`\`\`text\n${acceptance}\n\`\`\`\n\n仅提交 PR 或勾选模板复选框不构成接受`;
+
+            if (botComment) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: botComment.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pullNumber,
+                body,
+              });
+            }
+
+            if (!accepted) {
+              core.setFailed(`CLA v${version} acceptance is required from @${author}`);
+            }
