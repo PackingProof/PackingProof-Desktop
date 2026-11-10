@@ -1,6 +1,6 @@
 # PackingProof 贡献者许可协议 v1.0
 
-生效日期：2026 年 8 月 22 日
+生效日期：2026 年 11 月 10 日
 
 本贡献者许可协议（以下简称“本协议”）适用于向 PackingProof 官方项目提交贡献的个人或组织。
 
@@ -58,13 +58,13 @@
 
 ## 9. 接受方式
 
-在 PackingProof 仓库的 Pull Request 中，使用提交该贡献的 GitHub 账号发表以下完整且未经修改的评论，即表示你已经阅读、理解并接受本协议 v1.0：
+使用提交该贡献的 GitHub 账号，在 PackingProof 仓库的 Pull Request 描述中勾选以下声明，即表示你已经阅读、理解并接受本协议 v1.0：
 
 ```text
-I have read and agree to the PackingProof Contributor License Agreement v1.0.
+- [ ] 我已阅读、理解并同意 PackingProof 贡献者许可协议 v1.0 <!-- packingproof-cla-acceptance:v1.0 -->
 ```
 
-仅提交 Pull Request、commit、Issue 或勾选模板复选框不构成接受。本项目会保存签署账号、评论、时间、PR 和协议版本作为接受记录。
+PR 模板中的声明默认不勾选，末尾的注释用于自动检查并记录协议版本。仅提交 Pull Request、commit 或 Issue，或者保留未勾选的模板文本，不构成接受。取消勾选 PR 描述中的声明后，当前检查状态会变为失败；首次通过时保存的接受记录不会因此被删除。PR 合并后，以机器人保存的接受记录为准。本项目会保存签署账号、接受方式、PR、提交、时间、协议版本和自动检查记录作为接受证据。
 
 本协议的中英文内容表达相同含义；如有不一致，以中文版本为准。
 
@@ -72,7 +72,7 @@ I have read and agree to the PackingProof Contributor License Agreement v1.0.
 
 # PackingProof Contributor License Agreement v1.0
 
-Effective date: August 22, 2026
+Effective date: November 10, 2026
 
 This Contributor License Agreement applies to individuals and entities that submit Contributions to official PackingProof projects.
 
@@ -92,12 +92,12 @@ This Agreement permits dual or multiple licensing but does not revoke rights alr
 
 Your acceptance covers all Contributions intentionally submitted by you before and after the acceptance date. A materially revised CLA will receive a new version and require new affirmative acceptance.
 
-To accept this Agreement, post the following exact comment from the GitHub account used to submit the Contribution:
+Using the GitHub account that submits the Contribution, accept this Agreement by selecting the following item in the Project pull request description:
 
 ```text
-I have read and agree to the PackingProof Contributor License Agreement v1.0.
+- [ ] 我已阅读、理解并同意 PackingProof 贡献者许可协议 v1.0 <!-- packingproof-cla-acceptance:v1.0 -->
 ```
 
-Opening a pull request, submitting a commit or issue, or selecting a template checkbox alone does not constitute acceptance. The Project may retain the account, comment, timestamp, pull request, and CLA version as evidence of acceptance.
+The item is not selected by default in the pull request template. The trailing comment identifies the CLA version for automated verification. Opening a pull request, submitting a commit or issue, or leaving the unselected template text unchanged does not constitute acceptance. Clearing the selected item changes the current check result to a failure; it does not erase the acceptance record saved when the item first passed. After the pull request is merged, the acceptance record retained by the automation controls the resulting evidence. The Project may retain the account, acceptance method, pull request, commit, timestamp, CLA version, and automated check records as evidence of acceptance.
 
 The Chinese and English texts are intended to have the same meaning. If they conflict, the Chinese text controls.
