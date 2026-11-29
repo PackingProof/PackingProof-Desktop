@@ -163,11 +163,6 @@ namespace ExpressPackingMonitoring.UI
         {
             if (_photoStore == null)
                 return new VideoPageLoadResult([], 0, false, false, 1);
-            if (string.Equals(
-                    sourceType,
-                    "external",
-                    StringComparison.OrdinalIgnoreCase))
-                return new VideoPageLoadResult([], 0, false, false, page);
 
             string normalizedMode = RecordingModeFilter.Normalize(mode);
             DateTimeOffset? startInclusive = start.HasValue

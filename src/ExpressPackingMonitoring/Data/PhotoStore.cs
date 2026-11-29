@@ -19,7 +19,10 @@ public sealed record PhotoRecord(
     string ArchivePath,
     string ArchiveStatus = "Disabled",
     string ArchiveError = "",
-    int ArchiveAttempts = 0);
+    int ArchiveAttempts = 0,
+    long RecordingRecordId = 0,
+    string ContentSha256 = "",
+    string SourceSessionId = "");
 
 public sealed record PhotoQueryPage(
     IReadOnlyList<PhotoRecord> Items,
@@ -46,7 +49,10 @@ public sealed class PhotoStore
         int height,
         long fileSizeBytes,
         DateTimeOffset createdAt,
-        string archivePath = "")
+        string archivePath = "",
+        long recordingRecordId = 0,
+        string contentSha256 = "",
+        string sourceSessionId = "")
         => Add(
             trackingNumber,
             mode,
@@ -58,7 +64,10 @@ public sealed class PhotoStore
             fileSizeBytes,
             createdAt,
             archivePath,
-            string.IsNullOrWhiteSpace(archivePath) ? "Disabled" : "Completed");
+            string.IsNullOrWhiteSpace(archivePath) ? "Disabled" : "Completed",
+            recordingRecordId,
+            contentSha256,
+            sourceSessionId);
 
     public PhotoRecord Add(
         string trackingNumber,
@@ -71,7 +80,10 @@ public sealed class PhotoStore
         long fileSizeBytes,
         DateTimeOffset createdAt,
         string archivePath,
-        string archiveStatus)
+        string archiveStatus,
+        long recordingRecordId = 0,
+        string contentSha256 = "",
+        string sourceSessionId = "")
     {
         EnsureInitialized();
         using SqliteConnection connection = Open();
@@ -80,11 +92,13 @@ public sealed class PhotoStore
             INSERT INTO PhotoRecords
               (TrackingNumber, Mode, FilePath, CreatedAt, SourceDeviceId,
                SourceDeviceName, Width, Height, FileSizeBytes, IsDeleted,
-               DeleteReason, ArchivePath, ArchiveStatus)
+               DeleteReason, ArchivePath, ArchiveStatus, RecordingRecordId,
+               ContentSha256, SourceSessionId)
             VALUES
               ($tracking, $mode, $path, $created, $sourceId,
                $sourceName, $width, $height, $size, 0,
-               '', $archivePath, $archiveStatus);
+               '', $archivePath, $archiveStatus, $recordingRecordId,
+               $contentSha256, $sourceSessionId);
             SELECT last_insert_rowid();
             """;
         command.Parameters.AddWithValue("$tracking", trackingNumber?.Trim() ?? "");
@@ -102,6 +116,15 @@ public sealed class PhotoStore
         command.Parameters.AddWithValue(
             "$archiveStatus",
             string.IsNullOrWhiteSpace(archiveStatus) ? "Disabled" : archiveStatus.Trim());
+        command.Parameters.AddWithValue(
+            "$recordingRecordId",
+            Math.Max(0, recordingRecordId));
+        command.Parameters.AddWithValue(
+            "$contentSha256",
+            contentSha256?.Trim().ToLowerInvariant() ?? "");
+        command.Parameters.AddWithValue(
+            "$sourceSessionId",
+            sourceSessionId?.Trim() ?? "");
         long id = Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
         return Get(id, includeDeleted: true)
             ?? throw new InvalidOperationException("照片记录写入后无法读取");
@@ -120,7 +143,52 @@ public sealed class PhotoStore
         return reader.Read() ? Read(reader) : null;
     }
 
-    public PhotoRecord? GetByRecordingId(
+    public PhotoRecord? GetBySourceSession(
+        string sourceDeviceId,
+        string sourceSessionId)
+    {
+        string normalizedDeviceId = sourceDeviceId?.Trim() ?? "";
+        string normalizedSessionId = sourceSessionId?.Trim() ?? "";
+        if (normalizedDeviceId.Length == 0 || normalizedSessionId.Length == 0)
+            return null;
+        EnsureInitialized();
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT *
+            FROM PhotoRecords
+            WHERE SourceDeviceId = $deviceId
+              AND SourceSessionId = $sessionId
+            ORDER BY Id
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$deviceId", normalizedDeviceId);
+        command.Parameters.AddWithValue("$sessionId", normalizedSessionId);
+        using SqliteDataReader reader = command.ExecuteReader();
+        return reader.Read() ? Read(reader) : null;
+    }
+
+    public PhotoRecord? GetByContentSha256(string contentSha256)
+    {
+        string normalized = contentSha256?.Trim().ToLowerInvariant() ?? "";
+        if (normalized.Length == 0)
+            return null;
+        EnsureInitialized();
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT *
+            FROM PhotoRecords
+            WHERE ContentSha256 = $sha
+            ORDER BY Id
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$sha", normalized);
+        using SqliteDataReader reader = command.ExecuteReader();
+        return reader.Read() ? Read(reader) : null;
+    }
+
+    public IReadOnlyList<PhotoRecord> GetByRecordingId(
         long recordingRecordId,
         bool includeDeleted = false)
     {
@@ -280,7 +348,9 @@ public sealed class PhotoStore
         string mode = "",
         string sourceId = "",
         string sourceName = "",
-        IReadOnlyList<string>? sourceIds = null)
+        IReadOnlyList<string>? sourceIds = null,
+        long? recordingRecordId = null,
+        bool standaloneOnly = false)
     {
         EnsureInitialized();
         string normalizedKeyword = keyword?.Trim() ?? "";
@@ -294,9 +364,21 @@ public sealed class PhotoStore
             .ToList();
 
         var where = new List<string> { "IsDeleted = 0" };
+        if (standaloneOnly)
+            where.Add("RecordingRecordId = 0");
+        else if (recordingRecordId is > 0)
+            where.Add("RecordingRecordId = $recordingRecordId");
         using SqliteConnection connection = Open();
         using SqliteCommand countCommand = connection.CreateCommand();
         using SqliteCommand pageCommand = connection.CreateCommand();
+        if (!standaloneOnly && recordingRecordId is > 0)
+        {
+            AddParameter(
+                countCommand,
+                pageCommand,
+                "$recordingRecordId",
+                recordingRecordId.Value);
+        }
         if (normalizedKeyword.Length > 0)
         {
             where.Add("TrackingNumber LIKE $pattern");
@@ -501,7 +583,10 @@ public sealed class PhotoStore
                 ArchivePath TEXT NOT NULL DEFAULT '',
                 ArchiveStatus TEXT NOT NULL DEFAULT 'Disabled',
                 ArchiveError TEXT NOT NULL DEFAULT '',
-                ArchiveAttempts INTEGER NOT NULL DEFAULT 0
+                ArchiveAttempts INTEGER NOT NULL DEFAULT 0,
+                RecordingRecordId INTEGER NOT NULL DEFAULT 0,
+                ContentSha256 TEXT NOT NULL DEFAULT '',
+                SourceSessionId TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS IX_PhotoRecords_CreatedAt
               ON PhotoRecords(CreatedAt DESC, Id DESC);
@@ -509,10 +594,10 @@ public sealed class PhotoStore
               ON PhotoRecords(TrackingNumber);
             """;
         command.ExecuteNonQuery();
-        EnsureArchiveColumns(connection);
+        EnsureOptionalColumns(connection);
     }
 
-    private static void EnsureArchiveColumns(SqliteConnection connection)
+    private static void EnsureOptionalColumns(SqliteConnection connection)
     {
         using SqliteCommand command = connection.CreateCommand();
         command.CommandText = "PRAGMA table_info(PhotoRecords);";
@@ -528,6 +613,23 @@ public sealed class PhotoStore
             Execute(connection, "ALTER TABLE PhotoRecords ADD COLUMN ArchiveError TEXT NOT NULL DEFAULT '';");
         if (!columns.Contains("ArchiveAttempts"))
             Execute(connection, "ALTER TABLE PhotoRecords ADD COLUMN ArchiveAttempts INTEGER NOT NULL DEFAULT 0;");
+        if (!columns.Contains("RecordingRecordId"))
+            Execute(connection, "ALTER TABLE PhotoRecords ADD COLUMN RecordingRecordId INTEGER NOT NULL DEFAULT 0;");
+        if (!columns.Contains("ContentSha256"))
+            Execute(connection, "ALTER TABLE PhotoRecords ADD COLUMN ContentSha256 TEXT NOT NULL DEFAULT '';");
+        if (!columns.Contains("SourceSessionId"))
+            Execute(connection, "ALTER TABLE PhotoRecords ADD COLUMN SourceSessionId TEXT NOT NULL DEFAULT '';");
+        Execute(
+            connection,
+            """
+            CREATE INDEX IF NOT EXISTS IX_PhotoRecords_RecordingRecordId
+              ON PhotoRecords(RecordingRecordId, CreatedAt, Id);
+            CREATE INDEX IF NOT EXISTS IX_PhotoRecords_ContentSha256
+              ON PhotoRecords(ContentSha256);
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_PhotoRecords_SourceSession
+              ON PhotoRecords(SourceDeviceId, SourceSessionId)
+              WHERE SourceSessionId <> '';
+            """);
     }
 
     private static void Execute(SqliteConnection connection, string sql)
@@ -583,5 +685,8 @@ public sealed class PhotoStore
             ArchivePath: reader.GetString(12),
             ArchiveStatus: reader.GetString(13),
             ArchiveError: reader.GetString(14),
-            ArchiveAttempts: reader.GetInt32(15));
+            ArchiveAttempts: reader.GetInt32(15),
+            RecordingRecordId: reader.GetInt64(16),
+            ContentSha256: reader.GetString(17),
+            SourceSessionId: reader.GetString(18));
 }

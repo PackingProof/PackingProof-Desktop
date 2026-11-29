@@ -121,13 +121,18 @@ namespace ExpressPackingMonitoring.ViewModels
                         .ForPreset(Config.DeploymentPreset)
                         .CanDeleteRecordings,
                     prepareMkvForPlayback: PreparePlaybackVideoAsync,
-                    webClipUrlProvider: WebServerModePolicy.ProvidesWebPlayback(webServerMode)
+                    webClipUrlProvider:
+                        WebServerModePolicy.ProvidesWebPlayback(webServerMode)
+                        || IsRecordingWorkstation
                         ? BuildWebClipUrlAsync
                         : null,
                     validatedEncoders: Config.ValidatedEncodersCache,
-                    photoStore: Capabilities.CanOperatePhoto ? PhotoStore : null,
-                    deletePhotoHandler: Capabilities.CanOperatePhoto
+                    photoStore: Capabilities.CanUsePhotoLibrary ? PhotoStore : null,
+                    deletePhotoHandler: Capabilities.CanUsePhotoLibrary
                         ? DeletePhotoAsync
+                        : null,
+                    deleteRecordingHandler: Capabilities.CanUsePhotoLibrary
+                        ? DeleteRecordingPackageAsync
                         : null);
                 if (requestedVideoRecordId > 0)
                     playbackWindow.RequestPlayRecord(requestedVideoRecordId);
@@ -154,25 +159,58 @@ namespace ExpressPackingMonitoring.ViewModels
         private async Task<string> BuildWebClipUrlAsync(VideoItem video)
         {
             WebServerMode mode = WebServerModePolicy.Resolve(Config.DeploymentPreset);
-            if (!WebServerModePolicy.ProvidesWebPlayback(mode)
-                || video.RecordId <= 0)
+            if (WebServerModePolicy.ProvidesWebPlayback(mode))
+            {
+                if (video.RecordId <= 0)
+                    return null;
+
+                Task<bool> startupTask = _webServerStartupTask;
+                if (_webServer == null && startupTask != null)
+                    await startupTask;
+                if (_webServer == null || _isDisposed)
+                    return null;
+
+                string localAccessUrl = MobileConnectionService.BuildAccessUrl(
+                    $"127.0.0.1:{Config.WebServerPort}",
+                    Config.RequireWebAccessKey,
+                    Config.WebAccessKey);
+                return WebClipLaunchUrlBuilder.Build(
+                    localAccessUrl,
+                    video.RecordId,
+                    video.OrderId,
+                    video.FileName,
+                    video.DurationSeconds,
+                    video.VideoCodec);
+            }
+
+            return IsRecordingWorkstation
+                ? BuildBoundHostWebClipUrl(Config, video)
+                : null;
+        }
+
+        internal static string BuildBoundHostWebClipUrl(
+            AppConfig config,
+            VideoItem video)
+        {
+            string hostAddress = config?.LastKnownHostAddress?.Trim() ?? "";
+            string webAccessKey = config?.LastKnownHostWebAccessKey?.Trim() ?? "";
+            if (!string.Equals(
+                    config?.DeploymentPreset,
+                    DeploymentPresets.RecordingWorkstation,
+                    StringComparison.OrdinalIgnoreCase)
+                || string.IsNullOrWhiteSpace(hostAddress)
+                || video.RemoteRecordId <= 0)
             {
                 return null;
             }
 
-            Task<bool> startupTask = _webServerStartupTask;
-            if (_webServer == null && startupTask != null)
-                await startupTask;
-            if (_webServer == null || _isDisposed)
-                return null;
-
             string accessUrl = MobileConnectionService.BuildAccessUrl(
-                $"127.0.0.1:{Config.WebServerPort}",
-                Config.RequireWebAccessKey,
-                Config.WebAccessKey);
+                hostAddress,
+                !string.IsNullOrWhiteSpace(webAccessKey),
+                webAccessKey);
             return WebClipLaunchUrlBuilder.Build(
                 accessUrl,
-                video.RecordId,
+                video.RemoteRecordId,
                 video.OrderId,
                 video.FileName,
                 video.DurationSeconds,

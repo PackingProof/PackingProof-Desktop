@@ -13,7 +13,7 @@ namespace ExpressPackingMonitoring.Tests;
 public sealed class PhotoEvidenceTests
 {
     [Fact]
-    public void DisabledCapabilityDoesNotPrimeArchiveOrInjectPhotoStore()
+    public void DisabledCaptureStillInjectsReadOnlyPhotoLibraryWhenWebRouteIsEnabled()
     {
         string source = RepositorySource.ReadMainViewModelParts(
             "Scanner",
@@ -22,7 +22,7 @@ public sealed class PhotoEvidenceTests
 
         Assert.Contains("if (!Capabilities.CanOperatePhoto)", source, StringComparison.Ordinal);
         Assert.Contains(
-            "photoStore: effectiveCapabilities.Features.PhotoCapture",
+            "photoStore: providesPhotoLibrary",
             source,
             StringComparison.Ordinal);
         Assert.Contains(
@@ -63,6 +63,54 @@ public sealed class PhotoEvidenceTests
             store.Get(record.Id, includeDeleted: true));
         Assert.True(deleted.IsDeleted);
         Assert.Equal("UserRequested", deleted.DeleteReason);
+    }
+
+    [Fact]
+    public void PendingTransferBatchIncludesPhotosWhoseVideoIsOnlyRemote()
+    {
+        using var fixture = new TempFixture();
+        using var database = new VideoDatabase(fixture.DatabasePath);
+        string videoPath = Path.Combine(fixture.Root, "recording.mp4");
+        string photoPath = Path.Combine(fixture.Root, "Photo_REMOTE.jpg");
+        File.WriteAllBytes(videoPath, [1, 2, 3]);
+        File.WriteAllBytes(photoPath, [0xFF, 0xD8, 0xFF, 0xD9]);
+        long recordingId = database.InsertMobileBackupRecord(
+            "REMOTE-PHOTO",
+            videoPath,
+            3,
+            DateTime.Now,
+            1,
+            "pc-node",
+            "电脑1",
+            "recording-remote",
+            new string('c', 64),
+            sourceDeviceKind: "pc");
+        database.MarkVideoCacheDeleted(recordingId, 77);
+
+        var store = new PhotoStore(fixture.DatabasePath);
+        PhotoRecord photo = store.Add(
+            "REMOTE-PHOTO",
+            "发货",
+            photoPath,
+            "pc-node",
+            "电脑1",
+            100,
+            100,
+            4,
+            DateTimeOffset.Now,
+            recordingRecordId: recordingId);
+        using var queue = new RecordingTransferQueueStore(fixture.DatabasePath);
+
+        PhotoRecord pending = Assert.Single(store.QueryPendingTransferBatch());
+
+        Assert.Equal(photo.Id, pending.Id);
+        Assert.Equal(recordingId, pending.RecordingRecordId);
+        Assert.Equal(
+            photo.Id,
+            Assert.Single(store.QueryPendingTransferBatch(
+                recordingRecordId: recordingId)).Id);
+        Assert.Empty(store.QueryPendingTransferBatch(
+            recordingRecordId: recordingId + 1));
     }
 
     [Fact]
@@ -111,6 +159,57 @@ public sealed class PhotoEvidenceTests
     }
 
     [Fact]
+    public void StoreMigratesLegacyPhotosWithoutRecordingLink()
+    {
+        using var fixture = new TempFixture();
+        using (var connection = new SqliteConnection(
+                   $"Data Source={fixture.DatabasePath}"))
+        {
+            connection.Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE PhotoRecords (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    TrackingNumber TEXT NOT NULL DEFAULT '',
+                    Mode TEXT NOT NULL DEFAULT '',
+                    FilePath TEXT NOT NULL UNIQUE,
+                    CreatedAt TEXT NOT NULL,
+                    SourceDeviceId TEXT NOT NULL DEFAULT '',
+                    SourceDeviceName TEXT NOT NULL DEFAULT '',
+                    Width INTEGER NOT NULL DEFAULT 0,
+                    Height INTEGER NOT NULL DEFAULT 0,
+                    FileSizeBytes INTEGER NOT NULL DEFAULT 0,
+                    IsDeleted INTEGER NOT NULL DEFAULT 0,
+                    DeleteReason TEXT NOT NULL DEFAULT '',
+                    ArchivePath TEXT NOT NULL DEFAULT '',
+                    ArchiveStatus TEXT NOT NULL DEFAULT 'Disabled',
+                    ArchiveError TEXT NOT NULL DEFAULT '',
+                    ArchiveAttempts INTEGER NOT NULL DEFAULT 0
+                );
+                """;
+            command.ExecuteNonQuery();
+        }
+
+        var store = new PhotoStore(fixture.DatabasePath);
+        string photoPath = Path.Combine(fixture.Root, "legacy.jpg");
+        File.WriteAllBytes(photoPath, [0xFF, 0xD8, 0xFF, 0xD9]);
+        PhotoRecord record = store.Add(
+            "SF70007",
+            "发货",
+            photoPath,
+            "device-7",
+            "电脑7",
+            2,
+            2,
+            4,
+            DateTimeOffset.UtcNow,
+            recordingRecordId: 7007);
+
+        Assert.Equal(7007, record.RecordingRecordId);
+        Assert.Equal(record.Id, Assert.Single(store.GetByRecordingId(7007)).Id);
+    }
+
+    [Fact]
     public async Task CaptureWritesLocalAndArchiveFilesAtomically()
     {
         using var fixture = new TempFixture();
@@ -128,14 +227,20 @@ public sealed class PhotoEvidenceTests
             "退货",
             "device-2",
             "电脑2",
-            TestContext.Current.CancellationToken);
+            recordingRecordId: 4242,
+            cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(File.Exists(record.FilePath));
+        Assert.Equal(4242, record.RecordingRecordId);
+        Assert.Equal(
+            record.Id,
+            Assert.Single(store.GetByRecordingId(4242)).Id);
         Assert.EndsWith(".jpg", record.FilePath, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(
             Path.GetFileName(record.FilePath),
             character => char.IsWhiteSpace(character) || character > 127);
-        Assert.Contains("_Return.jpg", record.FilePath);
+        Assert.StartsWith("Photo_", Path.GetFileName(record.FilePath));
+        Assert.EndsWith("_Return.jpg", record.FilePath);
         PhotoRecord archived = await WaitForArchiveAsync(store, record.Id);
         Assert.Equal("Completed", archived.ArchiveStatus);
         Assert.True(File.Exists(archived.ArchivePath));

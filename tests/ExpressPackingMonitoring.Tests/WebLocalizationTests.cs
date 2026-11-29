@@ -29,6 +29,29 @@ public sealed class WebLocalizationTests
     }
 
     [Fact]
+    public void WebOrderNumberExportProgressStagesHaveEnglishAndJapaneseTranslations()
+    {
+        string html = ReadWebIndex();
+        string english = ExtractBlock(html, "const dynamicMap={", "Object.assign(map,dynamicMap);");
+        string japanese = ExtractBlock(html, "const dynamicJaMap={", "Object.assign(jaMap,dynamicJaMap);");
+        string[] keys =
+        [
+            "正在准备导出",
+            "正在读取录像记录",
+            "正在整理单号数据",
+            "正在生成 Excel 文件",
+            "正在完成文件",
+            "已取消导出"
+        ];
+
+        Assert.All(keys, key =>
+        {
+            Assert.Contains($"'{key}':", english, StringComparison.Ordinal);
+            Assert.Contains($"'{key}':", japanese, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
     public void WebStaticTextAndAttributesAreInTranslationMaps()
     {
         string html = ReadWebIndex();

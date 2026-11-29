@@ -116,10 +116,14 @@ public partial class MainViewModel
                 trackingNumber,
                 CurrentMode,
                 Config.NodeId,
-                Config.NodeName);
+                Config.NodeName,
+                recordingRecordId: IsRecording
+                    ? Interlocked.Read(ref _currentRecordId)
+                    : 0);
             RuntimeLog.Info(
                 "Photo",
                 $"Capture completed id={photo.Id}, bytes={photo.FileSizeBytes}");
+            _recordingTransferService?.RequestCompletedPhotosScan();
             ShowToast(
                 string.IsNullOrWhiteSpace(trackingNumber)
                     ? AppLanguage.Get("照片已保存")
@@ -146,6 +150,51 @@ public partial class MainViewModel
     internal async Task DeletePhotoAsync(long photoId)
     {
         await PhotoCaptureService.DeleteLocalPhotoAsync(photoId);
+        await Task.Run(() => _recordingTransferStore?.RemovePhotoTask(photoId));
+    }
+
+    internal Task<RecordingDeleteResult> DeleteRecordingPackageAsync(
+        long recordingRecordId,
+        CancellationToken cancellationToken = default)
+    {
+        if (_db == null)
+        {
+            return Task.FromResult(new RecordingDeleteResult(
+                false,
+                AppLanguage.Get("录像数据库不可用，无法删除")));
+        }
+
+        var service = new RecordingDeleteService(
+            _db,
+            photoStore: PhotoStore,
+            acquirePhotoFileLease: timeout =>
+                PhotoCaptureService.TryEnterFileOperation(timeout, out IDisposable? lease)
+                    ? lease
+                    : null);
+        return DeleteRecordingPackageCoreAsync(
+            service,
+            recordingRecordId,
+            cancellationToken);
+    }
+
+    private async Task<RecordingDeleteResult> DeleteRecordingPackageCoreAsync(
+        RecordingDeleteService service,
+        long recordingRecordId,
+        CancellationToken cancellationToken)
+    {
+        RecordingDeleteResult result = await service.DeleteRecordingAsync(
+            recordingRecordId,
+            cancellationToken);
+        if (result.Deleted)
+        {
+            long[] photoIds = result.LinkedPhotoIds?.ToArray() ?? [];
+            await Task.Run(() =>
+            {
+                foreach (long photoId in photoIds)
+                    _recordingTransferStore?.RemovePhotoTask(photoId);
+            });
+        }
+        return result;
     }
 
     internal async Task RetryPhotoArchiveAsync(long photoId)

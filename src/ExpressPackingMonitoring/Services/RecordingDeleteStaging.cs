@@ -43,10 +43,13 @@ internal static class RecordingDeleteStaging
     }
 
     internal static string RestoreFailureMessage() =>
-        AppLanguage.Get("录像删除未完成，请重启后重试");
+        AppLanguage.Get("文件删除未完成，请重启后重试");
 
     /// <summary>启动时收敛上次中断留下的暂存文件：未删记录恢复，已删记录清理。</summary>
-    internal static void RecoverOrphans(VideoDatabase database, IEnumerable<string> roots)
+    internal static void RecoverOrphans(
+        VideoDatabase database,
+        IEnumerable<string> roots,
+        PhotoStore? photoStore = null)
     {
         if (database == null)
             return;
@@ -59,6 +62,11 @@ internal static class RecordingDeleteStaging
                 activePaths = new HashSet<string>(
                     database.QueryActiveVideoFilePaths(),
                     StringComparer.OrdinalIgnoreCase);
+                if (photoStore != null)
+                {
+                    foreach (string path in photoStore.QueryActiveFilePaths())
+                        activePaths.Add(path);
+                }
             }
             catch (Exception ex)
             {

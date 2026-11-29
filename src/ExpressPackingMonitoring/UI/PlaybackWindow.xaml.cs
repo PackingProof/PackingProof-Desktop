@@ -61,6 +61,8 @@ namespace ExpressPackingMonitoring.UI
         private readonly VideoDatabase? _db;
         private readonly PhotoStore? _photoStore;
         private readonly Func<long, Task>? _deletePhotoHandler;
+        private readonly Func<long, CancellationToken, Task<RecordingDeleteResult>>?
+            _deleteRecordingHandler;
         private readonly bool _showDeletedVideos;
         /// <summary>当前工位能不能删除录像（纯查看端不给这个入口）。</summary>
         private readonly bool _canDeleteRecords;
@@ -128,7 +130,9 @@ namespace ExpressPackingMonitoring.UI
             Func<VideoItem, Task<string?>>? webClipUrlProvider = null,
             IReadOnlyCollection<string>? validatedEncoders = null,
             PhotoStore? photoStore = null,
-            Func<long, Task>? deletePhotoHandler = null)
+            Func<long, Task>? deletePhotoHandler = null,
+            Func<long, CancellationToken, Task<RecordingDeleteResult>>?
+                deleteRecordingHandler = null)
             : this(
                 folderPath,
                 db,
@@ -139,7 +143,8 @@ namespace ExpressPackingMonitoring.UI
                 webClipUrlProvider: webClipUrlProvider,
                 validatedEncoders: validatedEncoders,
                 photoStore: photoStore,
-                deletePhotoHandler: deletePhotoHandler)
+                deletePhotoHandler: deletePhotoHandler,
+                deleteRecordingHandler: deleteRecordingHandler)
         {
         }
 
@@ -163,7 +168,9 @@ namespace ExpressPackingMonitoring.UI
             Func<VideoItem, Task<string?>>? webClipUrlProvider = null,
             IReadOnlyCollection<string>? validatedEncoders = null,
             PhotoStore? photoStore = null,
-            Func<long, Task>? deletePhotoHandler = null)
+            Func<long, Task>? deletePhotoHandler = null,
+            Func<long, CancellationToken, Task<RecordingDeleteResult>>?
+                deleteRecordingHandler = null)
         {
             InitializeComponent();
             _folderPath = folderPath;
@@ -174,6 +181,7 @@ namespace ExpressPackingMonitoring.UI
             _photoStore = photoStore;
             _mediaKind = _photoStore == null ? "video" : "all";
             _deletePhotoHandler = deletePhotoHandler;
+            _deleteRecordingHandler = deleteRecordingHandler;
             _showDeletedVideos = showDeletedVideos;
             _canDeleteRecords = canDeleteRecords;
             _videoImportService = videoImportService;
@@ -1267,6 +1275,7 @@ namespace ExpressPackingMonitoring.UI
                     ? record.FilePath ?? ""
                     : resolvedPath,
                 RecordId = record.Id,
+                RemoteRecordId = record.RemoteVideoRecordId ?? 0,
                 OrderId = record.OrderId,
                 Mode = record.Mode,
                 Duration = resolvedDurationSeconds > 0 ? $"{(int)resolvedDurationSeconds}s" : "",

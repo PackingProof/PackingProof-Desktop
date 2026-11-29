@@ -242,6 +242,7 @@ public partial class PlaybackWindow
             AppLanguage.Format("时间: {0}", timeText),
             "",
             archiveWarning,
+            AppLanguage.Get("有关联现场照片时会一并删除；照片未完成归档时将拒绝删除"),
             AppLanguage.Get("删除后列表里不再显示这条记录"));
         if (!AppDialog.Confirm(
                 this,
@@ -281,8 +282,12 @@ public partial class PlaybackWindow
                 if (_isClosing)
                     return;
 
-                var service = new RecordingDeleteService(database);
-                RecordingDeleteResult result = await service.DeleteRecordingAsync(item.RecordId);
+                RecordingDeleteResult result = _deleteRecordingHandler != null
+                    ? await _deleteRecordingHandler(
+                        item.RecordId,
+                        CancellationToken.None)
+                    : await new RecordingDeleteService(database)
+                        .DeleteRecordingAsync(item.RecordId);
                 if (!result.Deleted)
                 {
                     AppDialog.Warning(this, result.Message, deleteTitle);

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Media.Imaging;
 using ExpressPackingMonitoring.Config;
 using ExpressPackingMonitoring.Data;
+using ExpressPackingMonitoring.Logging;
 using ExpressPackingMonitoring.UpdateCore;
 using OpenCvSharp;
 
@@ -15,6 +16,7 @@ internal sealed class PhotoCaptureService
     private readonly Func<string?> _archiveRootProvider;
     private readonly SemaphoreSlim _fileOperationGate = new(1, 1);
     private int _activeArchiveOperations;
+    private int _queuedArchiveScan;
 
     internal PhotoCaptureService(
         PhotoStore store,
@@ -33,6 +35,23 @@ internal sealed class PhotoCaptureService
         string sourceDeviceId,
         string sourceDeviceName,
         CancellationToken cancellationToken = default)
+        => await CaptureAsync(
+            frame,
+            trackingNumber,
+            mode,
+            sourceDeviceId,
+            sourceDeviceName,
+            recordingRecordId: 0,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+    internal async Task<PhotoRecord> CaptureAsync(
+        BitmapSource frame,
+        string trackingNumber,
+        string mode,
+        string sourceDeviceId,
+        string sourceDeviceName,
+        long recordingRecordId,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(frame);
         if (frame.IsFrozen == false)
@@ -44,6 +63,7 @@ internal sealed class PhotoCaptureService
                 mode,
                 sourceDeviceId,
                 sourceDeviceName,
+                recordingRecordId,
                 cancellationToken),
             cancellationToken).ConfigureAwait(false);
     }
@@ -54,6 +74,23 @@ internal sealed class PhotoCaptureService
         string mode,
         string sourceDeviceId,
         string sourceDeviceName,
+        CancellationToken cancellationToken = default)
+        => await CaptureAsync(
+            frame,
+            trackingNumber,
+            mode,
+            sourceDeviceId,
+            sourceDeviceName,
+            recordingRecordId: 0,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+    internal async Task<PhotoRecord> CaptureAsync(
+        Mat frame,
+        string trackingNumber,
+        string mode,
+        string sourceDeviceId,
+        string sourceDeviceName,
+        long recordingRecordId,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(frame);
@@ -70,6 +107,7 @@ internal sealed class PhotoCaptureService
                         mode,
                         sourceDeviceId,
                         sourceDeviceName,
+                        recordingRecordId,
                         cancellationToken);
                 }
             },
@@ -90,6 +128,7 @@ internal sealed class PhotoCaptureService
         string mode,
         string sourceDeviceId,
         string sourceDeviceName,
+        long recordingRecordId,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -123,7 +162,7 @@ internal sealed class PhotoCaptureService
             published = true;
 
             long size = new FileInfo(finalPath).Length;
-            string? archiveRoot = _archiveRootProvider();
+            string? archiveRoot = GetArchiveRootOrNull();
             string archiveStatus = string.IsNullOrWhiteSpace(archiveRoot)
                 ? "Disabled"
                 : "Pending";
@@ -138,7 +177,9 @@ internal sealed class PhotoCaptureService
                 size,
                 createdAt,
                 "",
-                archiveStatus);
+                archiveStatus,
+                recordingRecordId,
+                sourceSessionId: Guid.NewGuid().ToString("D"));
             if (archiveStatus == "Pending")
             {
                 Interlocked.Increment(ref _activeArchiveOperations);
@@ -169,7 +210,7 @@ internal sealed class PhotoCaptureService
 
     internal async Task ResumePendingArchivesAsync()
     {
-        string? archiveRoot = _archiveRootProvider();
+        string? archiveRoot = GetArchiveRootOrNull();
         if (string.IsNullOrWhiteSpace(archiveRoot))
             return;
         Interlocked.Increment(ref _activeArchiveOperations);
@@ -190,6 +231,32 @@ internal sealed class PhotoCaptureService
         }
     }
 
+    internal void QueuePendingArchiveScan()
+    {
+        if (Interlocked.Exchange(ref _queuedArchiveScan, 1) != 0)
+            return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ResumePendingArchivesAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error("Photo", "Queued photo archive scan failed", ex);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _queuedArchiveScan, 0);
+                if (!string.IsNullOrWhiteSpace(GetArchiveRootOrNull())
+                    && _store.HasPendingArchives())
+                {
+                    QueuePendingArchiveScan();
+                }
+            }
+        });
+    }
+
     internal Task<bool> HasOutstandingArchiveWorkAsync(
         CancellationToken cancellationToken = default) =>
         Task.Run(
@@ -198,7 +265,7 @@ internal sealed class PhotoCaptureService
                 cancellationToken.ThrowIfCancellationRequested();
                 if (IsArchiveActive)
                     return true;
-                if (string.IsNullOrWhiteSpace(_archiveRootProvider()))
+                if (string.IsNullOrWhiteSpace(GetArchiveRootOrNull()))
                     return false;
                 return _store.HasPendingArchives();
             },
@@ -209,7 +276,7 @@ internal sealed class PhotoCaptureService
         Interlocked.Increment(ref _activeArchiveOperations);
         try
         {
-            string? archiveRoot = _archiveRootProvider();
+            string? archiveRoot = GetArchiveRootOrNull();
             if (string.IsNullOrWhiteSpace(archiveRoot))
                 throw new InvalidOperationException("未配置 NAS 备份位置");
             if (!_store.MarkArchivePending(photoId))
@@ -332,10 +399,35 @@ internal sealed class PhotoCaptureService
         }
     }
 
+    private string? GetArchiveRootOrNull()
+    {
+        try
+        {
+            return _archiveRootProvider();
+        }
+        catch (Exception ex)
+        {
+            RuntimeLog.Warn("Photo", $"Photo archive root unavailable: {ex.Message}");
+            return null;
+        }
+    }
+
     private readonly object _deleteSync = new();
 
     internal bool IsArchiveActive =>
         Volatile.Read(ref _activeArchiveOperations) != 0;
+
+    internal bool TryEnterFileOperation(TimeSpan timeout, out IDisposable? lease)
+    {
+        if (!_fileOperationGate.Wait(timeout))
+        {
+            lease = null;
+            return false;
+        }
+
+        lease = new SemaphoreLease(_fileOperationGate);
+        return true;
+    }
 
     private void DeleteCore(
         long photoId,
@@ -356,8 +448,10 @@ internal sealed class PhotoCaptureService
                     return;
                 }
 
+                if (!RecordingDeleteStaging.TryRestoreIfNeeded(record.FilePath))
+                    throw new IOException("照片删除暂存文件恢复失败");
                 string trashPath =
-                    record.FilePath + "." + Guid.NewGuid().ToString("N") + ".delete";
+                    RecordingDeleteStaging.GetPendingPath(record.FilePath);
                 File.Move(record.FilePath, trashPath);
                 try
                 {
@@ -431,7 +525,7 @@ internal sealed class PhotoCaptureService
         string modeSuffix = string.Equals(mode, "退货", StringComparison.Ordinal)
             ? "Return"
             : "Ship";
-        return $"{normalized}_{createdAt:yyyyMMdd_HHmmss}_{modeSuffix}";
+        return $"Photo_{normalized}_{createdAt:yyyyMMdd_HHmmss}_{modeSuffix}";
     }
 
     private static BitmapSource CreateBitmap(Mat frame)
@@ -464,5 +558,20 @@ internal sealed class PhotoCaptureService
             path = Path.Combine(folder, $"{baseName}_{suffix++}{extension}");
         }
         return path;
+    }
+
+    private sealed class SemaphoreLease : IDisposable
+    {
+        private SemaphoreSlim? _semaphore;
+
+        internal SemaphoreLease(SemaphoreSlim semaphore)
+        {
+            _semaphore = semaphore;
+        }
+
+        public void Dispose()
+        {
+            Interlocked.Exchange(ref _semaphore, null)?.Release();
+        }
     }
 }

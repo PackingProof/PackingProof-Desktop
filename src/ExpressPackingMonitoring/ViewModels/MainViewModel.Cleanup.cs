@@ -290,8 +290,12 @@ namespace ExpressPackingMonitoring.ViewModels
             if (database == null)
                 return;
 
-            string[] roots = GetManagedLocalRoots().ToArray();
-            RecordingDeleteStaging.RecoverOrphans(database, roots);
+            string[] roots = GetManagedLocalRoots()
+                .Append(ResolvePhotoRoot())
+                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            RecordingDeleteStaging.RecoverOrphans(database, roots, PhotoStore);
         }
 
         /// <summary>

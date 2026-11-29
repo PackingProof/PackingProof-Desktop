@@ -22,11 +22,17 @@ public sealed class RecordingDeleteServiceTests : IDisposable
         Path.GetTempPath(),
         "epm-recording-delete-" + Guid.NewGuid().ToString("N"));
     private readonly VideoDatabase _database;
+    private readonly PhotoStore _photoStore;
+    private readonly PhotoCaptureService _photoCaptureService;
 
     public RecordingDeleteServiceTests()
     {
         Directory.CreateDirectory(_directory);
         _database = new VideoDatabase(Path.Combine(_directory, "videos.db"));
+        _photoStore = new PhotoStore(Path.Combine(_directory, "videos.db"));
+        _photoCaptureService = new PhotoCaptureService(
+            _photoStore,
+            () => Path.Combine(_directory, "photos"));
     }
 
     public void Dispose()
@@ -55,7 +61,15 @@ public sealed class RecordingDeleteServiceTests : IDisposable
     }
 
     private RecordingDeleteService CreateService() =>
-        new(_database, TimeSpan.FromMilliseconds(200));
+        new(
+            _database,
+            TimeSpan.FromMilliseconds(200),
+            _photoStore,
+            timeout => _photoCaptureService.TryEnterFileOperation(
+                timeout,
+                out IDisposable? lease)
+                    ? lease
+                    : null);
 
     private Task<RecordingDeleteResult> DeleteAsync(long recordId) =>
         CreateService().DeleteRecordingAsync(recordId, TestContext.Current.CancellationToken);
@@ -284,6 +298,82 @@ public sealed class RecordingDeleteServiceTests : IDisposable
         Assert.False(File.Exists(filePath));
         Assert.True(File.Exists(archivePath), "备份位置上的归档副本只上传不删除，必须保留");
         Assert.True(_database.QueryVideos(null, null).Single(record => record.Id == id).IsDeleted);
+    }
+
+    [Fact]
+    public async Task Delete_RemovesOnlyPhotosLinkedToTheRecording()
+    {
+        (long id, string filePath) = InsertFinishedRecording(orderId: "单号证据包");
+        string linkedPath = Path.Combine(_directory, "linked.jpg");
+        string standalonePath = Path.Combine(_directory, "standalone.jpg");
+        File.WriteAllBytes(linkedPath, new byte[32]);
+        File.WriteAllBytes(standalonePath, new byte[32]);
+        PhotoRecord linked = _photoStore.Add(
+            "单号证据包",
+            "发货",
+            linkedPath,
+            "device-1",
+            "电脑1",
+            1920,
+            1080,
+            32,
+            DateTimeOffset.Now,
+            recordingRecordId: id);
+        PhotoRecord standalone = _photoStore.Add(
+            "单号证据包",
+            "发货",
+            standalonePath,
+            "device-1",
+            "电脑1",
+            1920,
+            1080,
+            32,
+            DateTimeOffset.Now);
+
+        RecordingDeleteResult result = await DeleteAsync(id);
+
+        Assert.True(result.Deleted, result.Message);
+        Assert.Equal([linked.Id], result.LinkedPhotoIds);
+        Assert.False(File.Exists(filePath));
+        Assert.False(File.Exists(linkedPath));
+        Assert.True(File.Exists(standalonePath));
+        Assert.Null(_photoStore.Get(linked.Id));
+        Assert.Equal("随录像联动删除", _photoStore.Get(linked.Id, includeDeleted: true)?.DeleteReason);
+        Assert.NotNull(_photoStore.Get(standalone.Id));
+        Assert.Contains(
+            _database.GetDeleteLogs(10),
+            entry => entry.FilePath == linkedPath
+                && entry.Reason == "随录像联动删除");
+    }
+
+    [Fact]
+    public async Task Delete_RefusesWhenLinkedPhotoArchiveIsPending()
+    {
+        (long id, string filePath) = InsertFinishedRecording(orderId: "单号待归档");
+        string photoPath = Path.Combine(_directory, "pending.jpg");
+        File.WriteAllBytes(photoPath, new byte[32]);
+        PhotoRecord photo = _photoStore.Add(
+            "单号待归档",
+            "发货",
+            photoPath,
+            "device-1",
+            "电脑1",
+            1920,
+            1080,
+            32,
+            DateTimeOffset.Now,
+            archivePath: "",
+            archiveStatus: "Pending",
+            recordingRecordId: id);
+
+        RecordingDeleteResult result = await DeleteAsync(id);
+
+        Assert.False(result.Deleted);
+        Assert.Contains("尚未完成归档", result.Message);
+        Assert.True(File.Exists(filePath));
+        Assert.True(File.Exists(photoPath));
+        Assert.NotNull(_database.GetVideoById(id));
+        Assert.NotNull(_photoStore.Get(photo.Id));
     }
 
     [Fact]

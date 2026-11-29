@@ -27,16 +27,55 @@ namespace ExpressPackingMonitoring.Services
                 return;
             }
             string keyword = ctx.Request.QueryString["keyword"] ?? "";
+            DateTime? startDate = DateTime.TryParse(
+                ctx.Request.QueryString["start"],
+                out DateTime parsedStartDate)
+                    ? parsedStartDate
+                    : null;
+            DateTime? endDate = DateTime.TryParse(
+                ctx.Request.QueryString["end"],
+                out DateTime parsedEndDate)
+                    ? parsedEndDate
+                    : null;
+            string mode = RecordingModeFilter.Normalize(
+                ctx.Request.QueryString["mode"]);
+            string sourceId = ctx.Request.QueryString["deviceId"] ?? "";
+            string sourceName = ctx.Request.QueryString["sourceName"] ?? "";
+            IReadOnlyList<string> sourceIds = (ctx.Request.QueryString["deviceIds"] ?? "")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Take(50)
+                .ToArray();
             int page = int.TryParse(ctx.Request.QueryString["page"], out int parsedPage)
                 ? Math.Max(1, parsedPage)
                 : 1;
             int pageSize = int.TryParse(ctx.Request.QueryString["pageSize"], out int parsedSize)
                 ? Math.Clamp(parsedSize, 1, 200)
                 : 100;
+            long? recordingRecordId = long.TryParse(
+                ctx.Request.QueryString["recordingId"],
+                out long parsedRecordingId) && parsedRecordingId > 0
+                    ? parsedRecordingId
+                    : null;
+            bool standaloneOnly = string.Equals(
+                ctx.Request.QueryString["standalone"],
+                "1",
+                StringComparison.Ordinal);
             PhotoQueryPage result = _photoStore.QueryPage(
                 keyword,
                 (page - 1) * pageSize,
-                pageSize);
+                pageSize,
+                startInclusive: startDate.HasValue
+                    ? new DateTimeOffset(startDate.Value.Date)
+                    : null,
+                endExclusive: endDate.HasValue
+                    ? new DateTimeOffset(endDate.Value.Date.AddDays(1))
+                    : null,
+                mode: mode,
+                sourceId: sourceId,
+                sourceName: sourceName,
+                sourceIds: sourceIds,
+                recordingRecordId: recordingRecordId,
+                standaloneOnly: standaloneOnly);
             SendJson(ctx, 200, new
             {
                 page,
@@ -54,6 +93,7 @@ namespace ExpressPackingMonitoring.Services
                     width = photo.Width,
                     height = photo.Height,
                     fileSizeBytes = photo.FileSizeBytes,
+                    recordingRecordId = photo.RecordingRecordId,
                     archiveStatus = photo.ArchiveStatus,
                     archiveError = photo.ArchiveError,
                     thumbnailUrl = $"/api/photos/{photo.Id}/thumbnail",
@@ -93,32 +133,6 @@ namespace ExpressPackingMonitoring.Services
             ctx.Response.ContentLength64 = bytes.Length;
             ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
             ctx.Response.OutputStream.Close();
-        }
-
-        private void HandleDeletePhoto(HttpListenerContext ctx, long photoId)
-        {
-            if (_photoDeleteHandler == null || _photoStore?.Get(photoId) == null)
-            {
-                SendJson(ctx, 404, new
-                {
-                    errorCode = "photo_not_found",
-                    error = "照片不存在"
-                });
-                return;
-            }
-            try
-            {
-                _photoDeleteHandler(photoId).GetAwaiter().GetResult();
-                SendJson(ctx, 200, new { success = true });
-            }
-            catch (Exception ex)
-            {
-                SendJson(ctx, 409, new
-                {
-                    errorCode = "photo_delete_failed",
-                    error = ex.Message
-                });
-            }
         }
 
         private void HandleRetryPhotoArchive(HttpListenerContext ctx, long photoId)
@@ -165,23 +179,6 @@ namespace ExpressPackingMonitoring.Services
             return long.TryParse(value, out photoId) && photoId > 0;
         }
 
-        private static bool TryParsePhotoId(string path, out long photoId)
-        {
-            photoId = 0;
-            const string prefix = "/api/photos/";
-            if (path == null
-                || !path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-            string value = path[prefix.Length..].Trim('/');
-            return value.Length > 0
-                && !value.Contains('/')
-                && long.TryParse(value, out photoId)
-                && photoId > 0;
-        }
-
-
         private void HandleMobileBackupCapabilities(HttpListenerContext ctx)
         {
             string deviceId = ctx.Request.Headers["X-EPM-Device-Id"];
@@ -204,7 +201,9 @@ namespace ExpressPackingMonitoring.Services
                 computerName = _mobileBackupComputerName,
                 deviceName = registeredDevice?.NodeName ?? deviceName,
                 maxChunkBytes = MobileBackupService.ChunkSizeBytes,
-                supportedFormats = new[] { "video/mp4" },
+                supportedFormats = _photoStore == null
+                    ? new[] { "video/mp4" }
+                    : new[] { "video/mp4", "image/jpeg" },
                 storageAvailability = new
                 {
                     available = storage.IsAvailable,
@@ -221,6 +220,8 @@ namespace ExpressPackingMonitoring.Services
                     libraryScope = "host",
                     deviceVideoClipping = true,
                     uploadVideoCodec = true,
+                    uploadPhotos = _photoStore != null,
+                    uploadFiles = _transferFileStore != null,
                     storageBackpressure = true
                 },
                 retryPolicy = new

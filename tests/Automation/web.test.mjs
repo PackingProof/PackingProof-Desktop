@@ -96,7 +96,7 @@ async function assertMetadataOrderedAsTwoRows(page) {
   );
   const [date, duration, size] = cells;
   assert.ok(duration && size && date, 'metadata should contain date, duration and size');
-  assert.match(duration.text, /^\d+(?:\.\d+)?s$/, 'duration should use seconds');
+  assert.match(duration.text, /^(\d+(?:\.\d+)?s|照片|Photo|写真)$/, 'duration cell should show seconds or photo type');
   assert.ok(Math.abs(duration.top - size.top) <= 1, 'duration and size should share the top row');
   assert.ok(date.top >= duration.bottom - 1, 'date should sit below duration and size');
   assert.ok(size.left - duration.right <= 13, 'duration and size should stay close together');
@@ -151,7 +151,7 @@ async function assertMetadataOrderedAsSingleRow(page) {
     Math.max(date.top, duration.top, size.top) - Math.min(date.top, duration.top, size.top) <= 1,
     'date, duration and size should share one row'
   );
-  assert.match(duration.text, /^\d+(?:\.\d+)?s$/, 'duration should use seconds');
+  assert.match(duration.text, /^(\d+(?:\.\d+)?s|照片|Photo|写真)$/, 'duration cell should show seconds or photo type');
   assert.ok(duration.left - date.right <= 13, 'date should sit at the left of the metadata row');
   assert.ok(size.left - duration.right <= 13, 'duration and size should stay close together');
   assert.ok(date.left < duration.left && duration.left < size.left, 'metadata order should be date, duration, size');
@@ -234,7 +234,7 @@ async function assertCompactMobileVideoItemLayout(page) {
     Math.max(...metrics.tagChildren.map(child => child.center)) - Math.min(...metrics.tagChildren.map(child => child.center)) <= 1,
     'mode and device tags should be vertically aligned'
   );
-  assert.match(metrics.metaCells[1].text, /^\d+(?:\.\d+)?s$/, 'duration should use seconds');
+  assert.match(metrics.metaCells[1].text, /^(\d+(?:\.\d+)?s|照片|Photo|写真)$/, 'duration cell should show seconds or photo type');
   assert.ok(metrics.metaCells[2].left - metrics.metaCells[1].right <= 8, 'duration and size should stay close together');
   assert.ok(metrics.actions.height <= 35, 'mobile action row should remain compact');
   const rightCenter = (metrics.tags.top + metrics.actions.bottom) / 2;
@@ -249,6 +249,40 @@ async function assertCompactMobileVideoItemLayout(page) {
     metrics.card.height <= metrics.order.height + Math.max(thumbHeight, rightHeight) + 26,
     'mobile card should not contain large vertical gaps'
   );
+}
+
+async function assertCompactMobileSearchToolbar(page) {
+  const metrics = await page.locator('.search-row').evaluate(row => {
+    const rect = element => element.getBoundingClientRect();
+    const input = rect(row.querySelector('#keyword'));
+    const filter = rect(row.querySelector('#filterButton'));
+    const exportButton = rect(row.querySelector('#exportOrdersButton'));
+    const rowRect = rect(row);
+    return { input, filter, exportButton, row: rowRect };
+  });
+  assert.ok(metrics.input.bottom < metrics.filter.top, 'mobile search input should occupy its own row');
+  assert.ok(Math.abs(metrics.filter.top - metrics.exportButton.top) <= 1,
+    'mobile filter and export should share the second row');
+  assert.ok(metrics.filter.width < metrics.exportButton.width,
+    'mobile export button should receive more width than the compact filter button');
+  assert.ok(metrics.filter.right < metrics.exportButton.left, 'mobile toolbar buttons should not overlap');
+  for (const box of [metrics.input, metrics.filter, metrics.exportButton]) {
+    assert.ok(box.left >= metrics.row.left - 1 && box.right <= metrics.row.right + 1,
+      'mobile toolbar controls should stay inside the search row');
+  }
+}
+
+async function assertToolbarButtonLabelsFit(page) {
+  const metrics = await page.locator('#filterButton, #exportOrdersButton').evaluateAll(buttons =>
+    buttons.map(button => ({
+      label: button.innerText.trim(),
+      clientWidth: button.clientWidth,
+      scrollWidth: button.scrollWidth
+    })));
+  for (const button of metrics) {
+    assert.ok(button.scrollWidth <= button.clientWidth + 1,
+      `toolbar label should fit without clipping: ${JSON.stringify(button)}`);
+  }
 }
 
 test('isolated Web server supports search, playback and clip editor entry', { skip: !baseUrl }, async () => {
@@ -317,7 +351,7 @@ test('isolated Web server supports search, playback and clip editor entry', { sk
     assert.equal(await filterButton.getAttribute('aria-expanded'), 'true');
     const modeFilterResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname === '/api/videos'
+      return url.pathname === '/api/media'
         && url.searchParams.get('mode') === 'return'
         && response.ok();
     });
@@ -332,6 +366,24 @@ test('isolated Web server supports search, playback and clip editor entry', { sk
     await page.locator('#clearFiltersButton').click();
     await assert.doesNotReject(() => page.locator('#filterBadges').waitFor({ state: 'hidden' }));
     assert.equal(await page.locator('#filterCount').isVisible(), false);
+    await page.keyboard.press('Escape');
+
+    await filterButton.click();
+    const photoTypeResponse = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/media'
+        && url.searchParams.get('mediaType') === 'photo'
+        && response.ok();
+    });
+    await page.locator('#mediaTypeFilter').selectOption('photo');
+    const photoTypePayload = await (await photoTypeResponse).json();
+    assert.ok(photoTypePayload.total > 0);
+    assert.equal(photoTypePayload.videoTotal, 0);
+    assert.ok(photoTypePayload.data.every(item => item.mediaType === 'photo'));
+    await assert.doesNotReject(() => page.locator('#filterBadges .filter-badge').filter({ hasText: '照片' }).waitFor());
+    assert.equal(await exportButton.isVisible(), false);
+    await page.locator('#clearFiltersButton').click();
+    await assert.doesNotReject(() => exportButton.waitFor({ state: 'visible' }));
     await page.keyboard.press('Escape');
 
     // 当前筛选没有结果时导出单号不可用
@@ -440,6 +492,7 @@ test('isolated Web server supports search, playback and clip editor entry', { sk
     await mobilePage.goto(baseUrl, { waitUntil: 'networkidle' });
     await assertMetadataOrderedAsTwoRows(mobilePage);
     await assertCompactMobileVideoItemLayout(mobilePage);
+    await assertCompactMobileSearchToolbar(mobilePage);
     await captureScreenshot(mobilePage, 'web-mobile-390');
     const androidDownload = mobilePage.getByRole('link', { name: '下载 Android App' });
     assert.equal(await androidDownload.isVisible(), true);
@@ -491,7 +544,7 @@ test('isolated Web server supports search, playback and clip editor entry', { sk
     await search.fill('AUTO_WEB_001');
     const searchResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname === '/api/videos'
+      return url.pathname === '/api/media'
         && url.searchParams.get('keyword') === 'AUTO_WEB_001'
         && response.ok();
     });
@@ -502,6 +555,31 @@ test('isolated Web server supports search, playback and clip editor entry', { sk
     const article = page.locator('article').filter({ hasText: 'AUTO_WEB_001' });
     await assert.doesNotReject(() => article.waitFor());
     assert.match(await page.locator('#resultsInfo').innerText(), /^第 \d+ \/ \d+ 页$/);
+    await assert.doesNotReject(() => article.locator('.photo-count-badge').waitFor());
+    const photoToggle = article.locator('.photo-count-badge');
+    assert.equal(await photoToggle.innerText(), '1 张照片');
+    assert.equal(await article.locator('.photo-evidence-toggle').count(), 0);
+    assert.equal(await photoToggle.evaluate(button => button.tagName), 'BUTTON');
+    const evidence = article.locator('.video-photo-evidence');
+    assert.equal(
+      await photoToggle.getAttribute('aria-controls'),
+      await evidence.getAttribute('id'));
+    await photoToggle.focus();
+    await photoToggle.press(' ');
+    assert.equal(await photoToggle.getAttribute('aria-expanded'), 'true');
+    const linkedPhotoRow = article.locator('.video-photo-row').first();
+    await assert.doesNotReject(() => linkedPhotoRow.waitFor());
+    assert.equal(
+      await linkedPhotoRow.locator('.video-photo-thumb').evaluate(image =>
+        getComputedStyle(image).objectFit),
+      'contain');
+    assert.equal(await linkedPhotoRow.locator('.video-photo-thumb').getAttribute('role'), 'button');
+    assert.equal(await linkedPhotoRow.getByRole('button', { name: '下载' }).count(), 1);
+    assert.equal(await linkedPhotoRow.getByRole('button', { name: '查看', exact: true }).count(), 0);
+    await linkedPhotoRow.hover();
+    await assert.doesNotReject(() => page.locator('#videoTip').waitFor({ state: 'visible' }));
+    assert.match(await page.locator('#videoTip').innerText(), /1×1/);
+    await captureScreenshot(page, 'web-linked-photo-expanded');
 
     await article.getByRole('button', { name: '播放', exact: true }).click();
     await assert.doesNotReject(() => page.locator('#playerOverlay.active').waitFor());
@@ -527,7 +605,15 @@ test('isolated Web server supports search, playback and clip editor entry', { sk
     await assert.doesNotReject(() => page.locator('#clipOverlay.active').waitFor());
     await page.waitForFunction(() => typeof clipState !== 'undefined' && clipState?.sourceReady === true);
     assert.equal(await page.locator('.page').evaluate(element => element.inert), true);
-    assert.match(await page.locator('#clipEstimateSize').innerText(), /MB|GB/);
+    assert.equal(
+      await page.locator('#clipStartTime, #clipEndTime, #clipEstimateSize, #clipQualityButton').count(),
+      0
+    );
+    assert.equal(await page.locator('#clipTitle').innerText(), '剪辑');
+    assert.equal(await page.locator('#clipCloseBtn').isVisible(), true);
+    assert.equal(await page.locator('#clipExportSubmitBtn').innerText(), '导出');
+    assert.equal(await page.locator('#clipBottomDurationText').innerText(), '00:02');
+    assert.equal(await page.locator('.clip-preview-duration, #clipDurationText').count(), 0);
     await page.waitForFunction(() => document.querySelectorAll('#clipFrameTrack .clip-frame.pending').length === 0);
     const initialPlayhead = await page.evaluate(() => clipState.playhead);
     await page.evaluate(() => document.querySelector('article button[aria-label="剪辑"]').focus());
@@ -556,23 +642,43 @@ test('isolated Web server supports search, playback and clip editor entry', { sk
       const body = overlay.querySelector('#clipEditorBody');
       const playButton = overlay.querySelector('#clipPlaySelectionBtn').getBoundingClientRect();
       const playIcon = overlay.querySelector('#clipPlaySelectionBtn .icon').getBoundingClientRect();
-      const qualityButton = overlay.querySelector('#clipQualityButton').getBoundingClientRect();
       return {
         dialogHeight: dialog.height,
         bodyClientHeight: body.clientHeight,
         bodyScrollHeight: body.scrollHeight,
         playIconWidth: playIcon.width,
         playCenterDelta: Math.abs((playButton.top + playButton.height / 2) - (playIcon.top + playIcon.height / 2)),
-        qualityButtonHeight: qualityButton.height,
-        qualityButtonWidth: qualityButton.width
+        durationOverlayCount: overlay.querySelectorAll('.clip-preview-duration, #clipDurationText').length
       };
     });
     assert.ok(desktopClipGeometry.dialogHeight > 820);
     assert.ok(desktopClipGeometry.bodyScrollHeight <= desktopClipGeometry.bodyClientHeight + 1);
     assert.ok(desktopClipGeometry.playIconWidth >= 19);
     assert.ok(desktopClipGeometry.playCenterDelta <= 1);
-    assert.ok(desktopClipGeometry.qualityButtonHeight >= 40);
-    assert.ok(desktopClipGeometry.qualityButtonWidth >= 112);
+    assert.equal(desktopClipGeometry.durationOverlayCount, 0);
+    await captureScreenshot(page, 'web-clip-desktop');
+    await page.locator('#clipExportSubmitBtn').click();
+    await assert.doesNotReject(() => page.locator('#clipQualityOverlay.active').waitFor());
+    await page.waitForFunction(() => clipState?.qualityEditor?.sourceLoaded === true);
+    assert.equal(await page.locator('#clipTargetSizeRow').isVisible(), true);
+    assert.equal(await page.locator('#clipCodecSelect').isDisabled(), false);
+    const smallTargetRange = await page.locator('#clipTargetSlider').evaluate(slider => ({
+      min: Number(slider.min),
+      max: Number(slider.max),
+      step: Number(slider.step),
+      value: Number(slider.value)
+    }));
+    assert.equal(smallTargetRange.min, 0.001);
+    assert.ok(smallTargetRange.max < 1);
+    assert.ok(Math.abs(smallTargetRange.value - smallTargetRange.max) <= smallTargetRange.step + 0.000001);
+    assert.match(await page.locator('#clipTargetValue').innerText(), /^\d+KB$/);
+    assert.equal(await page.locator('#clipTargetHint').innerText(), '100% · 原画质');
+    await captureScreenshot(page, 'web-clip-quality-desktop');
+    await page.locator('#clipQualityCancelBtn').click();
+    assert.equal(await page.locator('#clipQualityOverlay').isVisible(), false);
+    await page.setViewportSize({ width: 820, height: 1000 });
+    assert.equal(await page.locator('.clip-preview-duration, #clipDurationText').count(), 0);
+    await captureScreenshot(page, 'web-clip-medium-820');
     await page.evaluate(() => applyClipSourceLayout(1080, 1920));
     assert.equal(await page.locator('#clipMainPreview').getAttribute('data-orientation'), 'portrait');
     assert.equal(await page.locator('body').evaluate(element => element.classList.contains('clip-open')), true);
@@ -580,14 +686,15 @@ test('isolated Web server supports search, playback and clip editor entry', { sk
     const portraitClipGeometry = await page.locator('#clipOverlay').evaluate(overlay => {
       const preview = overlay.querySelector('#clipMainPreview').getBoundingClientRect();
       const actions = overlay.querySelector('.clip-actions').getBoundingClientRect();
-      const quality = overlay.querySelector('#clipQualityButton').getBoundingClientRect();
+      const actionButtons = overlay.querySelector('.clip-action-buttons').getBoundingClientRect();
       return {
         previewHeight: preview.height,
         previewWidth: preview.width,
         actionsTop: actions.top,
         actionsBottom: actions.bottom,
-        qualityTop: quality.top,
-        qualityBottom: quality.bottom,
+        durationOverlayCount: overlay.querySelectorAll('.clip-preview-duration, #clipDurationText').length,
+        actionButtonsTop: actionButtons.top,
+        actionButtonsBottom: actionButtons.bottom,
         viewportHeight: window.innerHeight
       };
     });
@@ -595,24 +702,9 @@ test('isolated Web server supports search, playback and clip editor entry', { sk
     assert.ok(portraitClipGeometry.previewWidth <= 620);
     assert.ok(portraitClipGeometry.actionsTop >= 0);
     assert.ok(portraitClipGeometry.actionsBottom <= portraitClipGeometry.viewportHeight);
-    assert.ok(portraitClipGeometry.qualityTop >= 0);
-    assert.ok(portraitClipGeometry.qualityBottom <= portraitClipGeometry.viewportHeight);
-    const compactInfo = await page.locator('#clipEditorBody').evaluate(body => ({
-      infoColumns: getComputedStyle(body.querySelector('.clip-info')).gridTemplateColumns.split(' ').length,
-      timeFieldsDisplay: getComputedStyle(body.querySelector('.clip-time-fields')).display,
-      summaryDisplay: getComputedStyle(body.querySelector('.clip-summary')).display,
-      durationDisplay: getComputedStyle(body.querySelector('.clip-summary-item.duration')).display,
-      estimateDisplay: getComputedStyle(body.querySelector('.clip-summary-item.estimate')).display,
-      qualityDisplay: getComputedStyle(body.querySelector('#clipQualityButton')).display
-    }));
-    assert.deepEqual(compactInfo, {
-      infoColumns: 1,
-      timeFieldsDisplay: 'grid',
-      summaryDisplay: 'grid',
-      durationDisplay: 'none',
-      estimateDisplay: 'flex',
-      qualityDisplay: 'flex'
-    });
+    assert.equal(portraitClipGeometry.durationOverlayCount, 0);
+    assert.ok(portraitClipGeometry.actionButtonsBottom <= portraitClipGeometry.viewportHeight);
+    await captureScreenshot(page, 'web-clip-mobile-390');
     await page.locator('#clipCloseBtn').click();
     assert.equal(await page.locator('body').evaluate(element => element.classList.contains('clip-open')), false);
 
@@ -673,7 +765,7 @@ test('Web UI follows browser language and persists an explicit override', { skip
     await search.fill('AUTO_WEB_001');
     const searchResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname === '/api/videos'
+      return url.pathname === '/api/media'
         && url.searchParams.get('keyword') === 'AUTO_WEB_001'
         && response.ok();
     });
@@ -709,16 +801,44 @@ test('Web UI follows browser language and persists an explicit override', { skip
     assert.match(exportProgressText, /Preparing export/);
     assert.match(exportProgressText, /Processed 2 \/ 10/);
     assert.doesNotMatch(exportProgressText, /[\u3400-\u9fff]/);
+    for (const [message, expected] of [
+      ['正在读取录像记录', 'Reading recordings'],
+      ['正在整理单号数据', 'Organizing tracking numbers'],
+      ['正在生成 Excel 文件', 'Creating the Excel file'],
+      ['正在完成文件', 'Finalizing the file']
+    ]) {
+      await page.evaluate(source => showExportProgress(source, 2, 10), message);
+      const stageText = await page.locator('#exportProgress').innerText();
+      assert.match(stageText, new RegExp(expected));
+      assert.doesNotMatch(stageText, /[\u3400-\u9fff]/);
+    }
+    await captureScreenshot(page, 'web-export-progress-en');
     await page.evaluate(() => hideExportProgress());
 
     await article.getByRole('button', { name: 'Clip', exact: true }).click();
     await assert.doesNotReject(() => page.locator('#clipOverlay.active').waitFor());
     assert.doesNotMatch(await page.locator('#clipOverlay').innerText(), /[\u3400-\u9fff]/);
-    await page.locator('#clipQualityButton').click();
+    await page.locator('#clipExportSubmitBtn').click();
     await assert.doesNotReject(() => page.locator('#clipQualityOverlay.active').waitFor());
     assert.equal(await page.locator('#clipOverlay').evaluate(element => element.inert), true);
     assert.equal(await page.locator('[data-quality-mode]').count(), 0);
     await page.waitForFunction(() => document.querySelector('#clipQualityCompleteBtn')?.disabled === false);
+    await page.waitForFunction(() => clipState?.qualityEditor?.sourceLoaded === true);
+    assert.equal(await page.locator('#clipTargetSizeRow').isVisible(), true);
+    assert.equal(await page.locator('#clipCodecSelect').isDisabled(), false);
+    assert.equal(await page.locator('#clipTargetHint').innerText(), '100% · Original quality');
+    await page.locator('#clipCodecSelect').selectOption('h265');
+    await page.waitForFunction(() => document.querySelector('#clipTargetHint')?.textContent?.includes('100% · H.265'));
+    assert.equal(await page.locator('#clipQualityCompleteBtn').isDisabled(), false);
+    await page.locator('#clipCodecSelect').selectOption('h264');
+    await page.evaluate(() => {
+      clipState.qualityEditor.sourceBytes = 10 * 1048576;
+      const slider = document.getElementById('clipTargetSlider');
+      slider.max = '10';
+      slider.value = '10';
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    assert.equal(await page.locator('#clipTargetSizeRow').isVisible(), true);
     const originalTarget = await page.locator('#clipTargetSlider').evaluate(slider => ({
       value: Number(slider.value),
       max: Number(slider.max)
@@ -734,13 +854,6 @@ test('Web UI follows browser language and persists an explicit override', { skip
       ]),
       ['h264', 'h265', 'av1']
     );
-    await page.evaluate(() => {
-      clipState.qualityEditor.sourceBytes = 10 * 1048576;
-      const slider = document.getElementById('clipTargetSlider');
-      slider.max = '10';
-      slider.value = '10';
-      slider.dispatchEvent(new Event('input', { bubbles: true }));
-    });
     await page.locator('#clipCodecSelect').selectOption('h265');
     await page.waitForFunction(() => clipState?.qualityEditor?.mode === 'compressed');
     assert.match(await page.locator('#clipTargetHint').innerText(), /^100% · H\.265$/);
@@ -762,14 +875,17 @@ test('Web UI follows browser language and persists an explicit override', { skip
     await page.evaluate(() => {
       clipState.downloadUrl = '/api/clips/stale.mp4';
       text('clipExportSubmitText', '重新下载');
+      window.__clipSubmitCalls = 0;
+      submitConfiguredClip = () => { window.__clipSubmitCalls += 1; };
     });
+    assert.equal(await page.locator('#clipQualityCompleteBtn').innerText(), 'Create and download');
     await page.locator('#clipQualityCompleteBtn').click();
     assert.equal(await page.locator('#clipQualityOverlay').isVisible(), false);
     assert.equal(await page.locator('#clipOverlay').evaluate(element => element.inert), false);
     assert.equal(await page.evaluate(() => clipState.downloadUrl), '');
-    assert.equal(await page.locator('#clipExportSubmitText').innerText(), 'Create and download');
-    assert.equal(await page.locator('#clipQualityButton').innerText(), 'Configure quality and encoding');
-    await page.locator('#clipCloseBtn').click();
+    assert.equal(await page.evaluate(() => window.__clipSubmitCalls), 1);
+    assert.equal(await page.locator('#clipExportSubmitText').innerText(), 'Export');
+    await page.locator('#clipCancelBtn').click();
 
     await search.fill('AUTO_WEB_NO_MATCH_EN');
     await search.press('Enter');
@@ -833,7 +949,7 @@ test('Web UI loads the recording list in Japanese', { skip: !baseUrl }, async ()
     await search.fill('AUTO_WEB_001');
     const searchResponse = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname === '/api/videos'
+      return url.pathname === '/api/media'
         && url.searchParams.get('keyword') === 'AUTO_WEB_001'
         && response.ok();
     });
@@ -854,6 +970,23 @@ test('Web UI loads the recording list in Japanese', { skip: !baseUrl }, async ()
     assert.equal(await page.locator('#filterButton').getAttribute('title'), '絞り込み');
     // 简体中文独有的字（货/删/录）不应残留在日语界面里
     assert.doesNotMatch(await page.locator('.toolbar').innerText(), /货|删|录/);
+    for (const [message, expected] of [
+      ['正在准备导出', 'エクスポートを準備中'],
+      ['正在读取录像记录', '録画記録を読み込み中'],
+      ['正在整理单号数据', '送り状番号を整理中'],
+      ['正在生成 Excel 文件', 'Excel ファイルを作成中'],
+      ['正在完成文件', 'ファイルを仕上げています']
+    ]) {
+      await page.evaluate(source => showExportProgress(source, 2, 10), message);
+      const stageText = await page.locator('#exportProgress').innerText();
+      assert.match(stageText, new RegExp(expected));
+      assert.doesNotMatch(stageText, /货|删|录/);
+    }
+    await captureScreenshot(page, 'web-export-progress-ja');
+    await page.evaluate(() => hideExportProgress());
+    await page.setViewportSize({ width: 437, height: 900 });
+    await assertCompactMobileSearchToolbar(page);
+    await assertToolbarButtonLabelsFit(page);
     assert.deepEqual(pageErrors, [], '页面不应有未捕获的脚本异常');
   } finally {
     await browser.close();
@@ -873,61 +1006,52 @@ test('photo evidence library renders across desktop and mobile widths', { skip: 
     const features = await page.evaluate(() => window.__productFeatures);
     assert.equal(features.capabilities.photoCapture, true);
     assert.ok(features.routeGroups.includes('photos'));
-    assert.equal(await page.locator('#photoPanel').isVisible(), true);
-    await assert.doesNotReject(() => page.locator('.photo-card').filter({ hasText: 'AUTO_PHOTO_001' }).waitFor());
-    assert.match(await page.locator('#photoResultsInfo').innerText(), /共 \d+ 张照片/);
-    const thumbnail = page.locator('.photo-card .photo-preview').first();
+    assert.equal(await page.locator('#photoPanel, #photoList, #photoKeyword, .photo-toolbar').count(), 0);
+    const photoItem = page.locator('article.video-item').filter({ hasText: 'AUTO_PHOTO_001' });
+    await assert.doesNotReject(() => photoItem.waitFor());
+    assert.match(await page.locator('#resultsInfo').innerText(), /^第 \d+ \/ \d+ 页$/);
     await page.waitForFunction(() => {
-      const image = document.querySelector('.photo-card .photo-preview');
+      const image = [...document.querySelectorAll('article.video-item')]
+        .find(item => item.textContent.includes('AUTO_PHOTO_001'))
+        ?.querySelector('.video-thumb');
       return !!image && image.complete && image.naturalWidth > 0;
     });
+    assert.equal(
+      await photoItem.getByRole('button', { name: '删除' }).count(),
+      0);
+    const photoListResponse = await page.request.get(`${baseUrl}api/photos?standalone=1&pageSize=10`);
+    assert.equal(photoListResponse.ok(), true);
+    const photoListData = await photoListResponse.json();
+    const standalonePhotoId = photoListData.photos[0].id;
+    const forbiddenDelete = await page.request.delete(`${baseUrl}api/photos/${standalonePhotoId}`);
+    assert.ok([403, 404, 405].includes(forbiddenDelete.status()), `web photo delete returned ${forbiddenDelete.status()}`);
+    assert.equal(
+      (await page.request.get(`${baseUrl}api/photos/${standalonePhotoId}/thumbnail`)).ok(),
+      true);
+    const photoDownload = await page.request.get(
+      `${baseUrl}api/photos/${standalonePhotoId}/download`);
+    assert.equal(photoDownload.ok(), true);
+    assert.match(
+      photoDownload.headers()['content-disposition'] || '',
+      /filename\*=UTF-8''Photo_.+_(Ship|Return)\.jpg/);
+    assert.equal(await photoItem.getByRole('button', { name: '下载' }).count(), 1);
     await captureScreenshot(page, 'web-photos-desktop');
 
-    const photoSearch = page.locator('#photoKeyword');
-    await photoSearch.fill('AUTO_PHOTO_001');
+    const photoSearch = page.locator('#keyword');
     const responsePromise = page.waitForResponse(response => {
       const url = new URL(response.url());
-      return url.pathname === '/api/photos'
+      return url.pathname === '/api/media'
         && url.searchParams.get('keyword') === 'AUTO_PHOTO_001'
         && response.ok();
     });
-    await photoSearch.press('Enter');
+    await photoSearch.fill('AUTO_PHOTO_001');
     await responsePromise;
-    await assert.doesNotReject(() => page.locator('.photo-card').filter({ hasText: 'AUTO_PHOTO_001' }).waitFor());
+    await assert.doesNotReject(() => page.locator('article.video-item').filter({ hasText: 'AUTO_PHOTO_001' }).waitFor());
 
     await page.setViewportSize({ width: 390, height: 844 });
     await captureScreenshot(page, 'web-photos-mobile');
-    const cardMetrics = await page.locator('.photo-card').first().evaluate(card => {
-      const bounds = element => element.getBoundingClientRect();
-      const cardRect = bounds(card);
-      const image = bounds(card.querySelector('.photo-preview'));
-      const copy = bounds(card.querySelector('.photo-copy'));
-      const actions = bounds(card.querySelector('.photo-actions'));
-      return {
-        left: cardRect.left,
-        right: cardRect.right,
-        viewportWidth: window.innerWidth,
-        image: { top: image.top, bottom: image.bottom },
-        copy: { top: copy.top, bottom: copy.bottom },
-        actions: { top: actions.top, bottom: actions.bottom },
-        buttons: [...card.querySelectorAll('.photo-actions .btn')].map(button => {
-          const box = button.getBoundingClientRect();
-          return { left: box.left, right: box.right };
-        })
-      };
-    });
-    assert.ok(cardMetrics.left >= 0 && cardMetrics.right <= cardMetrics.viewportWidth);
-    for (const button of cardMetrics.buttons) {
-      assert.ok(button.left >= cardMetrics.left && button.right <= cardMetrics.right);
-    }
-    assert.ok(
-      cardMetrics.image.bottom <= cardMetrics.copy.top + 1,
-      `photo details must not overlap the preview: ${JSON.stringify(cardMetrics)}`
-    );
-    assert.ok(
-      cardMetrics.copy.bottom <= cardMetrics.actions.top + 1,
-      `photo actions must sit below the details: ${JSON.stringify(cardMetrics)}`
-    );
+    await assertCompactMobileVideoItemLayout(page);
+    await assertCompactMobileSearchToolbar(page);
     assert.deepEqual(pageErrors, [], '照片库页面不应有未捕获的脚本异常');
   } finally {
     await browser.close();

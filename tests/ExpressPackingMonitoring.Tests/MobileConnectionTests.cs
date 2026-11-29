@@ -337,6 +337,62 @@ public sealed class MobileConnectionTests
     }
 
     [Fact]
+    public void MediaLibraryRequiresAccessKeyWhenProtectionIsEnabled()
+    {
+        Assert.True(WebServer.RequiresAccessKey("/api/media"));
+        Assert.True(WebServer.RequiresAccessKey("/API/MEDIA?page=1"));
+    }
+
+    [Fact]
+    public async Task MediaLibraryRejectsRequestWithoutAccessKey()
+    {
+        string tempDirectory = Path.Combine(
+            Path.GetTempPath(),
+            $"epm-media-auth-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDirectory);
+        int port = GetFreeTcpPort();
+        const string accessKey = "0123456789abcdef0123456789abcdef";
+
+        try
+        {
+            using var database = new VideoDatabase(
+                Path.Combine(tempDirectory, "videos.db"));
+            using var server = new WebServer(
+                database,
+                port,
+                requireAccessKey: true,
+                accessKey: accessKey,
+                listenerHost: "127.0.0.1",
+                mobileBackupStateDirectory: Path.Combine(tempDirectory, "state"));
+            server.Start();
+
+            using var client = new HttpClient
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}")
+            };
+            using HttpResponseMessage response = await client.GetAsync(
+                "/api/media?page=1&size=20",
+                TestContext.Current.CancellationToken);
+
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+
+            using HttpResponseMessage lastAllowedPage = await client.GetAsync(
+                $"/api/media?page=200&size=20&key={accessKey}",
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, lastAllowedPage.StatusCode);
+
+            using HttpResponseMessage tooDeep = await client.GetAsync(
+                $"/api/media?page=201&size=20&key={accessKey}",
+                TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.BadRequest, tooDeep.StatusCode);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDirectory, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void ExtensionCapabilitiesDoesNotRequireAccessKeyWhenProtectionIsEnabled()
     {
         Assert.False(WebServer.RequiresAccessKey("/api/extensions/v1/capabilities"));
