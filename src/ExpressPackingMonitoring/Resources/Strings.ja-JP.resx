@@ -80,6 +80,8 @@
   <data name="已删除该照片" xml:space="preserve"><value>写真を削除しました</value></data>
   <data name="删除照片…" xml:space="preserve"><value>写真を削除…</value></data>
   <data name="删除照片失败：{0}" xml:space="preserve"><value>写真を削除できません: {0}</value></data>
+  <data name="照片正在备份或清理，请稍后再试" xml:space="preserve"><value>写真をバックアップまたは整理中です。しばらくしてから再試行してください</value></data>
+  <data name="随录像联动删除" xml:space="preserve"><value>録画と一緒に削除</value></data>
   <data name="本地拍照取证" xml:space="preserve"><value>ローカル写真証跡</value></data>
   <data name="拍照并保存到本机资料库" xml:space="preserve"><value>写真を撮影してローカル ライブラリに保存</value></data>
   <data name="可使用摄像头拍照" xml:space="preserve"><value>カメラで写真を撮影できます</value></data>
@@ -650,6 +652,15 @@
   <data name="旋转 270°" xml:space="preserve"><value>270° 回転</value></data>
   <data name="识别摄像头" xml:space="preserve"><value>認識用カメラ</value></data>
   <data name="选择用哪一路摄像头识别面单条码" xml:space="preserve"><value>どのカメラで送り状のバーコードを認識するかを選択します</value></data>
+  <data name="识别距离" xml:space="preserve"><value>認識距離</value></data>
+  <data name="近距离" xml:space="preserve"><value>近距離</value></data>
+  <data name="较近" xml:space="preserve"><value>やや近い</value></data>
+  <data name="标准" xml:space="preserve"><value>標準</value></data>
+  <data name="较远" xml:space="preserve"><value>やや遠い</value></data>
+  <data name="远距离" xml:space="preserve"><value>遠距離</value></data>
+  <data name="较远条码可调向右" xml:space="preserve"><value>遠いバーコードは右へ</value></data>
+  <data name="更近" xml:space="preserve"><value>近い</value></data>
+  <data name="更远" xml:space="preserve"><value>遠い</value></data>
   <data name="帧率" xml:space="preserve"><value>フレームレート</value></data>
   <data name="画面方向" xml:space="preserve"><value>画面の向き</value></data>
   <data name="叠加在主画面上的另一路摄像头" xml:space="preserve"><value>メイン画面に重ねるもう一つのカメラ</value></data>
@@ -1489,6 +1500,12 @@
   <data name="删除失败：{normalizedPath}，{ex.Message}" xml:space="preserve"><value>削除に失敗しました: {0}、{1}</value></data>
   <data name="上传启动失败，录像保留在本机" xml:space="preserve"><value>アップロードを開始できませんでした。録画は本機に保持されます</value></data>
   <data name="上传失败" xml:space="preserve"><value>アップロードに失敗しました</value></data>
+  <data name="上传中" xml:space="preserve"><value>アップロード中</value></data>
+  <data name="已完成" xml:space="preserve"><value>完了</value></data>
+  <data name="备份主机上已存在同编号的其它录像，已停止自动重试；请先在备份主机删除那条旧记录，再手动重试" xml:space="preserve"><value>バックアップホストに同じ ID の別の録画があります。自動再試行を停止しました。古い記録を削除して手動で再試行してください</value></data>
+  <data name="所属录像尚未上传或已在备份主机删除，已停止照片自动重试" xml:space="preserve"><value>関連する録画が未アップロード、またはバックアップホストで削除されています。写真の自動再試行を停止しました</value></data>
+  <data name="照片已在备份主机删除，已停止自动重试；请重新拍摄或手动处理本地照片" xml:space="preserve"><value>写真はバックアップホストで削除されています。自動再試行を停止しました。再撮影するかローカル写真を手動で処理してください</value></data>
+  <data name="本地缓存录像不存在，已停止自动重试；请检查录像文件或手动重试" xml:space="preserve"><value>ローカル キャッシュの録画が見つかりません。自動再試行を停止しました。ファイルを確認するか手動で再試行してください</value></data>
   <data name="设置错误: {ex.Message}" xml:space="preserve"><value>設定エラー: {0}</value></data>
   <data name="摄像头唤醒后没有画面，未开始录制" xml:space="preserve"><value>カメラ復帰後に映像がなく、録画を開始しませんでした</value></data>
   <data name="摄像头连接发生错误，尝试重连..." xml:space="preserve"><value>カメラ接続でエラーが発生しました。再接続します...</value></data>
@@ -1852,6 +1869,7 @@
   <data name="视频已删除" xml:space="preserve"><value>録画は削除されました</value></data>
   <data name="录像删除未完成，数据库更新失败，请重试" xml:space="preserve"><value>録画の削除は完了していません。データベースの更新に失敗しました。再試行してください</value></data>
   <data name="录像删除未完成，请重启后重试" xml:space="preserve"><value>録画の削除は完了していません。再起動して再試行してください</value></data>
+  <data name="文件删除未完成，请重启后重试" xml:space="preserve"><value>ファイルの削除は完了していません。再起動して再試行してください</value></data>
   <data name="本机录像文件删除失败：{0}" xml:space="preserve"><value>ローカル録画ファイルを削除できませんでした: {0}</value></data>
   <data name="未知" xml:space="preserve"><value>不明</value></data>
   <data name="视频文件已被外部删除或移动，无法播放" xml:space="preserve"><value>動画ファイルが外部で削除または移動されたため再生できません</value></data>
@@ -1920,7 +1938,7 @@
   <data name="贡献样本" xml:space="preserve"><value>サンプルを提供</value></data>
   <data name="暂不" xml:space="preserve"><value>今はしない</value></data>
   <data name="请检查画面内容后，通过微信发送给 PackingProof 维护者，或发送到邮箱 {0}" xml:space="preserve"><value>画像を確認してから、WeChat でメンテナーに送るか、メール {0} に送信してください</value></data>
-  <data name="将只读取本机录像并抽取少量画面，生成 ZIP 样本包。包内不含录像、数据库、配置或日志，但画面可能包含面单和人物信息，请确认后再发送" xml:space="preserve"><value>ローカル録画からフレームのみを抽出します。録画、データベース、設定、ログは含みませんが、匿名の端末 ID を含み、送り状や人物が映る場合があります。確認してから送信してください</value></data>
+  <data name="将只读取本机录像并抽取少量画面，生成 ZIP 样本包。包内不含录像、数据库、配置或日志，但画面可能包含面单和人物信息，请确认后再发送" xml:space="preserve"><value>ローカル録画からフレームのみを抽出します。録画、データベース、設定、ログは含みませんが、匿名の端末 ID と対応する追跡番号を含み、送り状や人物が映る場合があります。確認してから送信してください</value></data>
   <data name="开始抓取" xml:space="preserve"><value>取得を開始</value></data>
   <data name="正在生成样本包" xml:space="preserve"><value>サンプル パッケージを作成中</value></data>
   <data name="正在导出样本包" xml:space="preserve"><value>サンプル パッケージを出力中</value></data>
@@ -1960,6 +1978,20 @@
   <data name="截图失败：{0}" xml:space="preserve"><value>スクリーンショットを保存できませんでした: {0}</value></data>
   <data name="接收设备" xml:space="preserve"><value>受信デバイス</value></data>
   <data name="上传任务" xml:space="preserve"><value>アップロード タスク</value></data>
+  <data name=" · {0} 个已停止上传" xml:space="preserve"><value> · {0} 件停止</value></data>
+  <data name="正在上传 {0}% · 共 {1} 个待上传{2}" xml:space="preserve"><value>アップロード中 {0}% · 送信待ち {1} 件{2}</value></data>
+  <data name="已暂停，{0} 个上传任务保存在本机" xml:space="preserve"><value>一時停止中。{0} 件のアップロード タスクをこの PC に保存しています</value></data>
+  <data name="已暂停，暂无待上传任务" xml:space="preserve"><value>一時停止中。送信待ちのタスクはありません</value></data>
+  <data name="关联照片尚未完成归档：{0} 张，请等待备份完成或重试归档" xml:space="preserve"><value>関連写真 {0} 枚のアーカイブが未完了です。完了を待つか再試行してください</value></data>
+  <data name="有关联现场照片时会一并删除；照片未完成归档时将拒绝删除" xml:space="preserve"><value>関連する現場写真も一緒に削除されます。写真のアーカイブが未完了の場合は削除できません</value></data>
+  <data name="需要重新连接备份主机，文件仍保存在本机" xml:space="preserve"><value>バックアップホストに再接続してください。ファイルはこの PC に保持されています</value></data>
+  <data name="等待主机允许连接，文件仍保存在本机" xml:space="preserve"><value>バックアップホストの許可を待っています。ファイルは本機に保持されています</value></data>
+  <data name="{0} 个上传任务已保存在本机，联网后自动上传{1}" xml:space="preserve"><value>{0} 件のアップロード タスクをこの PC に保存しました。オンライン時に自動送信します{1}</value></data>
+  <data name="{0} 个上传任务稍后自动重试{1}，文件仍保存在本机" xml:space="preserve"><value>{0} 件のアップロード タスクを後で自動再試行します{1}。ファイルはこの PC に保持されます</value></data>
+  <data name="{0} 个上传任务等待上传{1}" xml:space="preserve"><value>{0} 件のアップロード タスクが送信待ちです{1}</value></data>
+  <data name="{0} 个上传任务已停止上传，请查看失败原因后重试" xml:space="preserve"><value>{0} 件のアップロード タスクを停止しました。失敗理由を確認して再試行してください</value></data>
+  <data name="最近上传已完成" xml:space="preserve"><value>最近のアップロードが完了しました</value></data>
+  <data name="暂无待上传任务" xml:space="preserve"><value>送信待ちのタスクはありません</value></data>
   <data name="今日" xml:space="preserve"><value>今日</value></data>
   <data name="累计" xml:space="preserve"><value>累計</value></data>
   <data name="今日已上传" xml:space="preserve"><value>本日アップロード済み</value></data>
@@ -2071,21 +2103,21 @@
   <data name="WindowsDevicePermission.CameraOpenSettings" xml:space="preserve"><value>カメラのアクセス許可設定を開く</value></data>
   <data name="WindowsDevicePermission.MicrophoneOpenSettings" xml:space="preserve"><value>マイクのアクセス許可設定を開く</value></data>
   <data name="WindowsDevicePermission.OpenFailed" xml:space="preserve"><value>Windows のアクセス許可設定を開けませんでした</value></data>
-  <data name="导出压缩版本" xml:space="preserve"><value>圧縮版をエクスポート</value></data>
-  <data name="导出压缩版本…" xml:space="preserve"><value>圧縮版をエクスポート…</value></data>
+  <data name="转码导出" xml:space="preserve"><value>トランスコード書き出し</value></data>
+  <data name="转码导出…" xml:space="preserve"><value>トランスコード書き出し…</value></data>
   <data name="生成较小的新文件，不修改原录像" xml:space="preserve"><value>元の録画を変更せず、小さい新しいファイルを作成します</value></data>
   <data name="单号" xml:space="preserve"><value>注文番号</value></data>
   <data name="原始大小" xml:space="preserve"><value>元のサイズ</value></data>
   <data name="录制时长" xml:space="preserve"><value>録画時間</value></data>
-  <data name="当前编码" xml:space="preserve"><value>現在のコーデック</value></data>
+  <data name="当前编码" xml:space="preserve"><value>形式</value></data>
   <data name="编码方式" xml:space="preserve"><value>コーデック</value></data>
   <data name="目标大小" xml:space="preserve"><value>目標サイズ</value></data>
   <data name="预计大小" xml:space="preserve"><value>予想サイズ</value></data>
   <data name="开始导出" xml:space="preserve"><value>エクスポートを開始</value></data>
   <data name="原录像不会被修改" xml:space="preserve"><value>元の録画は変更されません</value></data>
-  <data name="保存导出压缩版本" xml:space="preserve"><value>圧縮版を保存</value></data>
+  <data name="保存转码文件" xml:space="preserve"><value>変換済みファイルを保存</value></data>
   <data name="MP4 视频 (*.mp4)|*.mp4" xml:space="preserve"><value>MP4 動画 (*.mp4)|*.mp4</value></data>
-  <data name="导出压缩版本必须保存为另一个 MP4 文件" xml:space="preserve"><value>圧縮版は別の MP4 ファイルとして保存してください</value></data>
+  <data name="转码输出必须保存为另一个 MP4 文件" xml:space="preserve"><value>変換後のファイルは別の MP4 ファイルとして保存してください</value></data>
   <data name="导出失败，请稍后重试" xml:space="preserve"><value>エクスポートに失敗しました。しばらくしてから再度お試しください</value></data>
   <data name="确定取消本次导出吗？临时文件会自动清理" xml:space="preserve"><value>このエクスポートをキャンセルしますか？一時ファイルは自動的に削除されます</value></data>
   <data name="继续导出" xml:space="preserve"><value>エクスポートを続ける</value></data>
@@ -2100,7 +2132,7 @@
   <data name="目标约 {0} MB" xml:space="preserve"><value>目標: 約 {0} MB</value></data>
   <data name="正在确认输出大小" xml:space="preserve"><value>出力サイズを確認中</value></data>
   <data name="正在重新压缩以缩小文件" xml:space="preserve"><value>ファイルを小さくするため再圧縮中</value></data>
-  <data name="正在保存导出压缩版本" xml:space="preserve"><value>圧縮版を保存中</value></data>
+  <data name="正在保存转码文件" xml:space="preserve"><value>変換済みファイルを保存中</value></data>
   <data name="正在压缩 {0}%" xml:space="preserve"><value>圧縮中 {0}%</value></data>
   <data name="正在读取录像并计算压缩参数" xml:space="preserve"><value>録画を読み込み、圧縮設定を計算しています</value></data>
   <data name="录像文件不存在或当前不可访问" xml:space="preserve"><value>録画ファイルが見つからないか、現在アクセスできません</value></data>
@@ -2121,7 +2153,7 @@
   <data name="无法读取录像时长" xml:space="preserve"><value>録画時間を取得できません</value></data>
   <data name="当前文件已很小，无需压缩" xml:space="preserve"><value>ファイルは十分小さいため、圧縮は不要です</value></data>
   <data name="当前录像无法导出" xml:space="preserve"><value>この録画はエクスポートできません</value></data>
-  <data name="已生成导出压缩版本：{0}" xml:space="preserve"><value>圧縮版をエクスポートしました: {0}</value></data>
+  <data name="已生成转码文件：{0}" xml:space="preserve"><value>変換済みファイルを作成しました: {0}</value></data>
   <data name="无法导出" xml:space="preserve"><value>エクスポートできません</value></data>
   <data name="面单识别" xml:space="preserve"><value>送り状認識</value></data>
   <data name="扫码枪" xml:space="preserve"><value>バーコードスキャナー</value></data>

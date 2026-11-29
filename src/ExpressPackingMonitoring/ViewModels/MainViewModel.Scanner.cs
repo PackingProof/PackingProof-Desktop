@@ -255,6 +255,8 @@ namespace ExpressPackingMonitoring.ViewModels
                     preGenerate: (text, style) => _speechService.PreGenerateCache(
                         text,
                         style == AlertVoiceStyle.Warning));
+                _ = _speechService.RemoveCachedPromptsAsync(
+                    DefaultSpeechCatalog.RetiredPreviewSamples);
                 foreach (DefaultSpeechPrompt prompt in DefaultSpeechCatalog.Prompts)
                 {
                     _speechService.PreGenerateCache(
@@ -483,18 +485,45 @@ namespace ExpressPackingMonitoring.ViewModels
                 throw new InvalidOperationException(
                     "软件配置声明启用面单识别，但当前安装缺少 OBB/ONNX/DirectML 资源");
             }
-            if (embedded.Tts
-                && packagedDirectory
-                && (!File.Exists(Path.Combine(
-                        AppContext.BaseDirectory,
-                        "ExpressPackingMonitoring.WinTts.dll"))
-                    || !File.Exists(Path.Combine(
-                        AppContext.BaseDirectory,
-                        "WinRT.Runtime.dll"))
-                    || !Directory.EnumerateFiles(
-                        AppContext.BaseDirectory,
-                        "EdgeTTS*.dll",
-                        SearchOption.TopDirectoryOnly).Any()))
+            ValidateTtsRuntimeResources(
+                AppContext.BaseDirectory,
+                packagedDirectory,
+                WinRtPlacementService.IsModernWindows,
+                embedded.Tts);
+        }
+
+        internal static void ValidateTtsRuntimeResources(
+            string baseDirectory,
+            bool packagedDirectory,
+            bool modernWindows,
+            bool ttsEnabled)
+        {
+            if (!ttsEnabled || !packagedDirectory)
+                return;
+
+            string normalizedBase = Path.GetFullPath(baseDirectory);
+            bool hasEdgeTts = Directory.EnumerateFiles(
+                    normalizedBase,
+                    "EdgeTTS*.dll",
+                    SearchOption.TopDirectoryOnly)
+                .Any();
+            if (!hasEdgeTts)
+            {
+                throw new InvalidOperationException(
+                    "软件配置声明启用 TTS，但当前安装缺少 WinTts/EdgeTTS 运行时");
+            }
+
+            // Win7 有意把 WinRT/WinTts 移到 winrt-disabled，系统语音回退不可用；
+            // 在线 EdgeTTS 仍是主路径，不能要求这些文件留在根目录。
+            if (!modernWindows)
+                return;
+
+            if (!File.Exists(Path.Combine(
+                    normalizedBase,
+                    "ExpressPackingMonitoring.WinTts.dll"))
+                || !File.Exists(Path.Combine(
+                    normalizedBase,
+                    "WinRT.Runtime.dll")))
             {
                 throw new InvalidOperationException(
                     "软件配置声明启用 TTS，但当前安装缺少 WinTts/EdgeTTS 运行时");
@@ -586,7 +615,9 @@ namespace ExpressPackingMonitoring.ViewModels
                     () => Config.EnableCameraBarcodeRecognition,
                 visionObbDecodingEnabledProvider:
                     () => Config.EnableCameraBarcodeEnhancedRecognition
-                        && !ShouldUseOverlayChannelForBarcode);
+                        && !ShouldUseOverlayChannelForBarcode,
+                barcodeRecognitionPercentProvider:
+                    () => Config.CameraBarcodeRecognitionPercent);
             _cameraBarcodeRecognition.StatusChanged += OnCameraBarcodeStatusChanged;
             _cameraBarcodeRecognition.BarcodeConfirmedWithGeometry += OnCameraBarcodeConfirmedWithGeometry;
             _cameraBarcodeRecognition.BarcodeConfirmed += OnCameraBarcodeConfirmed;
@@ -613,7 +644,9 @@ namespace ExpressPackingMonitoring.ViewModels
                         _actualCameraFps,
                         Config.CameraBarcodeRecognitionSpeed),
                 cameraBarcodeDecodingEnabledProvider: () => false,
-                visionObbDecodingEnabledProvider: () => false);
+                visionObbDecodingEnabledProvider: () => false,
+                barcodeRecognitionPercentProvider:
+                    () => Config.CameraBarcodeRecognitionPercent);
             _cameraVisionSmartZoomRecognition.StatusChanged +=
                 OnCameraVisionSmartZoomStatusChanged;
         }

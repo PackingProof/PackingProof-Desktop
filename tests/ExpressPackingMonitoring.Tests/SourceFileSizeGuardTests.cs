@@ -10,7 +10,7 @@ public sealed class SourceFileSizeGuardTests
     private static readonly IReadOnlyDictionary<string, int> LegacyMaximumLines =
         new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
-            [@"Services\WebServer.cs"] = 6184,
+            [@"Services\WebServer.cs"] = 5993,
             [@"Data\VideoDatabase.cs"] = 4126,
             [@"UI\SettingsWindow.xaml.cs"] = 2986
         };

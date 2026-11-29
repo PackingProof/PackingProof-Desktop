@@ -20,6 +20,24 @@ public sealed class OnlineTtsPreGenerationTests
         Assert.DoesNotContain("_speechProcessingGate", source, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void RetiredPreviewCleanup_RunsOutsideUiThread()
+    {
+        string source = File.ReadAllText(Path.Combine(
+            FindSourceDirectory(),
+            "ViewModels",
+            "MainViewModel.Scanner.cs"));
+
+        Assert.Contains(
+            "RemoveCachedPromptsAsync(",
+            source,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "foreach (string retiredPreview in DefaultSpeechCatalog.RetiredPreviewSamples)",
+            source,
+            StringComparison.Ordinal);
+    }
+
     private static string FindSourceDirectory()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);

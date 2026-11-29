@@ -66,6 +66,8 @@ kokoro-multi-lang-v1_0.tar.bz2
 docs/images/PixPin_*.png
 docs/images/PixPin_*.jpg
 .tmp/
+.playwright-cli/
+output/
 Videos/*
 package/*
 tools/store-package.local.json

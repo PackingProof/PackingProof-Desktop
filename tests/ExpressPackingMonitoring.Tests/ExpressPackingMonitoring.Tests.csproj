@@ -18,6 +18,8 @@
     -->
     <UseWPF>true</UseWPF>
     <EnableDefaultXamlItems>false</EnableDefaultXamlItems>
+    <!-- xUnit v3 的 out-of-process testhost 需要 apphost；缺少时全量运行会中途退出。 -->
+    <UseAppHost>true</UseAppHost>
   </PropertyGroup>
 
   <ItemGroup>

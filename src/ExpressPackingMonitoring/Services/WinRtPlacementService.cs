@@ -20,9 +20,12 @@ namespace ExpressPackingMonitoring.Services
             "WinRT.Runtime.dll"
         };
 
+        internal static bool IsModernWindows =>
+            OperatingSystem.IsWindowsVersionAtLeast(6, 2);
+
         public static void Apply()
         {
-            Apply(AppContext.BaseDirectory, OperatingSystem.IsWindowsVersionAtLeast(6, 2));
+            Apply(AppContext.BaseDirectory, IsModernWindows);
         }
 
         internal static void Apply(string baseDirectory, bool modernWindows)

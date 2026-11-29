@@ -123,7 +123,27 @@ public sealed class WindowsTtsBridgeTests
         Assert.NotNull(sharedSync);
 
         object sync = sharedSync!.GetValue(null)!;
-        Monitor.Enter(sync);
+        var lockHeld = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseLock = new ManualResetEventSlim();
+        var lockThread = new Thread(() =>
+        {
+            Monitor.Enter(sync);
+            lockHeld.SetResult();
+            try
+            {
+                releaseLock.Wait();
+            }
+            finally
+            {
+                Monitor.Exit(sync);
+            }
+        })
+        {
+            IsBackground = true
+        };
+        lockThread.Start();
+        await lockHeld.Task.WaitAsync(TestContext.Current.CancellationToken);
         try
         {
             Task<WindowsTtsBridge?> fastPath = Task.Run(WindowsTtsBridge.TryCreate);
@@ -134,7 +154,11 @@ public sealed class WindowsTtsBridgeTests
         }
         finally
         {
-            Monitor.Exit(sync);
+            releaseLock.Set();
+            Assert.True(
+                lockThread.Join(TimeSpan.FromSeconds(2)),
+                "Synthetic TTS lock thread should exit");
+            releaseLock.Dispose();
         }
     }
 }

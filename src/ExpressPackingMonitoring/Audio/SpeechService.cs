@@ -576,11 +576,62 @@ namespace ExpressPackingMonitoring.Audio
             return played;
         }
         #region TTS 磁盘缓存
-        private static string GetCacheKey(string text, float speed, string voiceKey)
+        internal static string GetCacheKey(string text, float speed, string voiceKey)
         {
             string raw = $"Edge|{text}|{speed:F2}|{voiceKey}";
             byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(raw));
             return Convert.ToHexString(hash);
+        }
+
+        internal void RemoveCachedPrompt(string text, bool isWarning)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return;
+
+            text = PreprocessTextForTts(text);
+            string cacheKey = GetCacheKey(
+                text,
+                AiTtsSpeed,
+                GetCurrentVoiceKey(isWarning));
+            EnsureTtsCacheDir();
+            foreach (string extension in new[] { ".mp3", ".wav" })
+            {
+                string path = Path.Combine(_ttsCacheDir!, cacheKey + extension);
+                try
+                {
+                    if (File.Exists(path))
+                        File.Delete(path);
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine(
+                        $"[SpeechService] Retired cache removal failed: {ex.Message}");
+                }
+            }
+        }
+
+        internal Task RemoveCachedPromptsAsync(
+            IEnumerable<string> texts,
+            bool isWarning = false)
+        {
+            string[] snapshot = (texts ?? [])
+                .Where(text => !string.IsNullOrWhiteSpace(text))
+                .ToArray();
+            return Task.Run(() =>
+            {
+                foreach (string text in snapshot)
+                {
+                    try
+                    {
+                        RemoveCachedPrompt(text, isWarning);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine(
+                            $"[SpeechService] Background cache cleanup failed: {ex.Message}");
+                    }
+                }
+            });
         }
 
         private void EnsureTtsCacheDir()

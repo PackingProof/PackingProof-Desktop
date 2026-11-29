@@ -8,6 +8,14 @@ namespace ExpressPackingMonitoring.Audio
 
     public static class DefaultSpeechCatalog
     {
+        public const string RetiredPreviewSample =
+            "打包监控程序官方开源软件适用中小电商";
+
+        public static string PreviewSample =>
+            AppLanguage.Get("这是一段语音播报测试");
+        public static IReadOnlyList<string> RetiredPreviewSamples { get; } =
+            [RetiredPreviewSample];
+
         public static string StartRecording => T("StartRecording");
         public static string StopRecording => T("StopRecording");
         public static string SwitchToShipping => T("SwitchToShipping");
@@ -65,6 +73,7 @@ namespace ExpressPackingMonitoring.Audio
 
         public static IReadOnlyList<DefaultSpeechPrompt> Prompts =>
         [
+            new(PreviewSample, AlertVoiceStyle.Normal),
             new(StartRecording, AlertVoiceStyle.Normal),
             new(StopRecording, AlertVoiceStyle.Normal),
             new(SwitchToShipping, AlertVoiceStyle.Normal),

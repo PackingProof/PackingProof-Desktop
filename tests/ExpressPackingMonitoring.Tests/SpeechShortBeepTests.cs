@@ -15,6 +15,80 @@ public sealed class SpeechShortBeepTests
     }
 
     [Fact]
+    public void RemoveCachedPrompt_DeletesRetiredPreviewCacheFiles()
+    {
+        string directory = Path.Combine(
+            Path.GetTempPath(),
+            "packingproof-tts-cache-tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var speech = new SpeechService(directory)
+            {
+                AiTtsSpeed = 1.0f,
+                EdgeTtsVoice = "zh-CN-XiaoxiaoNeural"
+            };
+            string processed = SpeechService.PreprocessTextForTts(
+                DefaultSpeechCatalog.RetiredPreviewSample);
+            string cacheKey = SpeechService.GetCacheKey(
+                processed,
+                1.0f,
+                "zh-CN-XiaoxiaoNeural");
+            string mp3Path = Path.Combine(directory, cacheKey + ".mp3");
+            string wavPath = Path.Combine(directory, cacheKey + ".wav");
+            File.WriteAllBytes(mp3Path, [1]);
+            File.WriteAllBytes(wavPath, [2]);
+
+            speech.RemoveCachedPrompt(
+                DefaultSpeechCatalog.RetiredPreviewSample,
+                isWarning: false);
+
+            Assert.False(File.Exists(mp3Path));
+            Assert.False(File.Exists(wavPath));
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task RemoveCachedPromptsAsync_DeletesRetiredPreviewCacheFilesOffThread()
+    {
+        string directory = Path.Combine(
+            Path.GetTempPath(),
+            "packingproof-tts-cache-tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            using var speech = new SpeechService(directory)
+            {
+                AiTtsSpeed = 1.0f,
+                EdgeTtsVoice = "zh-CN-XiaoxiaoNeural"
+            };
+            string processed = SpeechService.PreprocessTextForTts(
+                DefaultSpeechCatalog.RetiredPreviewSample);
+            string cacheKey = SpeechService.GetCacheKey(
+                processed,
+                1.0f,
+                "zh-CN-XiaoxiaoNeural");
+            string mp3Path = Path.Combine(directory, cacheKey + ".mp3");
+            File.WriteAllBytes(mp3Path, [1]);
+
+            await speech.RemoveCachedPromptsAsync(
+                [DefaultSpeechCatalog.RetiredPreviewSample]);
+
+            Assert.False(File.Exists(mp3Path));
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void BuildShortBeepWav_ReturnsValidShortWav()
     {
         byte[] wav = SpeechService.BuildShortBeepWav();
