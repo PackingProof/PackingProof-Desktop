@@ -36,6 +36,14 @@ pwsh -NoProfile -File tools\Test-Release-Automated.ps1
 
 扩展 API 不是低质量旁路；公开接口必须具备独立授权、最小权限、输入校验、兼容性、限流、状态可观测、文档和自动化测试。
 
+## 工作站用途能力矩阵
+
+- 四种用途是 `RecordingHost`（录像主机）、`RecordingWorkstation`（录像从机）、`MobileBackupHost`（备份主机）和 `ViewerClient`（录像查看端）。新增或修改功能时，不得只验证当前手工选中的用途，必须检查该功能在四用途矩阵中的可见性、必需依赖、桌面入口、网页入口、后台能力和禁止越权项。
+- 角色矩阵测试必须启动生产环境使用的同一套窗口与组合根，通过真实事件入口打开目标窗口或调用命令；不能只用独立构造的 `PlaybackWindow`、单独的服务测试或 XAML 文本守卫代替角色到功能的接线验证。
+- 新增功能必须同时登记支持用途和关键入口。局部单用途改动至少验证受影响用途及不应出现该功能的用途；跨角色服务、存储、回放、Web、备份协议或共享 UI 改动必须跑四用途矩阵。
+- 必需依赖不得使用可空参数和静默降级掩盖角色配置遗漏。应使用按角色构造的必需依赖或明确的能力契约；缺少必需依赖时构建、启动或测试必须直接失败。
+- 提交说明必须列出实际验证的用途。发布前必须完成四用途启动、关键入口、权限负向检查和必要截图；具体要求见 `docs/development/WORKSTATION_ROLE_MATRIX.md`。
+
 ## 油猴脚本安装地址不变量
 
 - 所有新生成的油猴安装地址、`@updateURL` 和 `@downloadURL` 必须以 `.user.js` 结尾；通用地址固定为 `/api/userscripts/{scriptId}/download.user.js`，确保浏览器脚本管理器能够识别并进入安装界面。
@@ -52,6 +60,7 @@ pwsh -NoProfile -File tools\Test-Release-Automated.ps1
 | 存储、缓存、NAS、归档、备份、删除、文件替换、跨端备份协议 | `docs/development/STORAGE_AND_DATA_SAFETY.md` |
 | 第三方扩展、ERP、脚本、称重设备、聊天机器人 | `docs/EXTENSION_API_V1.md` |
 | 扫码审计、输入来源、OBB 诊断日志、后台批量写库 | `docs/development/SCAN_AUDIT.md` |
+| 四种工作站用途、角色能力、跨用途入口、新增功能角色适配 | `docs/development/WORKSTATION_ROLE_MATRIX.md` |
 
 禁止把草稿路线图当成已实现规范；代码、协议、测试变化时同步维护相关专题。
 
