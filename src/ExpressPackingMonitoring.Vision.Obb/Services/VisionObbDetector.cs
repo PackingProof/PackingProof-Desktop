@@ -36,6 +36,7 @@ internal sealed class VisionObbDetector : IVisionObbDetector
     private readonly int _classCount;
     private readonly float _scoreThreshold;
     private readonly float _nmsThreshold;
+    private readonly double _cropShortEdgeExpansionRatio;
     private readonly string _executionProvider;
     private readonly Mat _canvas = new(
         InputSize,
@@ -60,6 +61,7 @@ internal sealed class VisionObbDetector : IVisionObbDetector
         int classCount,
         float scoreThreshold,
         float nmsThreshold,
+        double cropShortEdgeExpansionRatio,
         string executionProvider)
     {
         _session = session;
@@ -70,11 +72,14 @@ internal sealed class VisionObbDetector : IVisionObbDetector
         _classCount = classCount;
         _scoreThreshold = scoreThreshold;
         _nmsThreshold = nmsThreshold;
+        _cropShortEdgeExpansionRatio = cropShortEdgeExpansionRatio;
         _executionProvider = executionProvider;
     }
 
     public string ExecutionProvider => _executionProvider;
     public int ClassCount => _classCount;
+    public double CropShortEdgeExpansionRatio =>
+        _cropShortEdgeExpansionRatio;
     public VisionObbDetectorTiming LastTiming { get; private set; }
     internal int LastRawCandidateCount { get; private set; }
     internal int LastFilteredDetectionCount { get; private set; }
@@ -115,6 +120,9 @@ internal sealed class VisionObbDetector : IVisionObbDetector
                 session.ModelMetadata.CustomMetadataMap,
                 "packingproof.nms_threshold",
                 NmsThreshold);
+            double cropShortEdgeExpansionRatio =
+                ResolveShortEdgeExpansion(
+                    session.ModelMetadata.CustomMetadataMap);
             if (!TryResolveContract(
                     inputDimensions,
                     outputDimensions,
@@ -141,6 +149,7 @@ internal sealed class VisionObbDetector : IVisionObbDetector
                 classCount,
                 scoreThreshold,
                 nmsThreshold,
+                cropShortEdgeExpansionRatio,
                 executionProvider);
         }
         catch (Exception ex)
@@ -288,6 +297,24 @@ internal sealed class VisionObbDetector : IVisionObbDetector
             return fallback;
         }
         return Math.Clamp(parsed, 0.01f, 0.99f);
+    }
+
+    internal static double ResolveShortEdgeExpansion(
+        IReadOnlyDictionary<string, string> metadata)
+    {
+        if (!metadata.TryGetValue(
+                "packingproof.crop_short_edge_expansion",
+                out string? value)
+            || !double.TryParse(
+                value,
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out double parsed)
+            || !double.IsFinite(parsed))
+        {
+            return VisionObbModelPolicy.CropShortEdgeExpansionRatio;
+        }
+        return Math.Clamp(parsed, 0, 0.25);
     }
 
     private static (InferenceSession Session, string Provider) CreateSession(

@@ -114,9 +114,9 @@ public sealed class CameraVisionEnablePolicyTests
     [Fact]
     public void RoiPreprocessingUsesANewBenchmarkPolicyVersion()
     {
-        Assert.Equal(5, AppConfig.CurrentCameraVisionPolicyVersion);
+        Assert.Equal(6, AppConfig.CurrentCameraVisionPolicyVersion);
         Assert.Equal(
-            "model-sha:5:1920x1080:g0.850,0.850,0.000,0.000:r0",
+            "model-sha:6:1920x1080:g0.850,0.850,0.000,0.000:r0",
             CameraVisionAutoEnablePolicy.BuildBenchmarkInput(
                 "model-sha",
                 1920,

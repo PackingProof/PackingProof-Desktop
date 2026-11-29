@@ -10,6 +10,9 @@ internal static class CameraBarcodeDecodeSizePolicy
     internal const double QrCodeMinDiagonal = 113;
     internal const double Reference1080pDiagonalPixels = 2202.9071700822983;
     internal const double BarcodeMinFrameDiagonalRatio = 0.085;
+    internal const double DefaultRecognitionPercent = 8.5;
+    internal const double MinimumRecognitionPercent = 4;
+    internal const double MaximumRecognitionPercent = 13;
     internal const double OneDimensionalMinFrameDiagonalRatio =
         BarcodeMinFrameDiagonalRatio;
     internal const double QrCodeMinFrameDiagonalRatio =
@@ -31,26 +34,28 @@ internal static class CameraBarcodeDecodeSizePolicy
         int height,
         int frameWidth,
         int frameHeight,
-        bool qrCodeEnabled)
+        bool qrCodeEnabled,
+        double recognitionPercent = DefaultRecognitionPercent)
     {
         if (width <= 0 || height <= 0 || frameWidth <= 0 || frameHeight <= 0)
             return false;
 
-        double ratio = FrameDiagonalRatio(
-            width,
-            height,
+        return DiagonalPixels(width, height) >= ResolveRequiredDiagonalPixels(
             frameWidth,
-            frameHeight);
-        return ratio >= (qrCodeEnabled
-            ? QrCodeMinFrameDiagonalRatio
-            : OneDimensionalMinFrameDiagonalRatio);
+            frameHeight,
+            qrCodeEnabled,
+            recognitionPercent);
     }
 
-    internal static double DiagonalPixels(int width, int height)
+    internal static double ResolveFrameDiagonalRatio(double recognitionPercent)
     {
-        if (width <= 0 || height <= 0)
-            return 0;
-        return Math.Sqrt(((double)width * width) + ((double)height * height));
+        double normalized = Math.Clamp(
+            double.IsFinite(recognitionPercent)
+                ? recognitionPercent
+                : DefaultRecognitionPercent,
+            MinimumRecognitionPercent,
+            MaximumRecognitionPercent);
+        return normalized / 100;
     }
 
     internal static double FrameDiagonalRatio(
@@ -64,4 +69,27 @@ internal static class CameraBarcodeDecodeSizePolicy
             ? 0
             : DiagonalPixels(width, height) / frameDiagonal;
     }
+
+    internal static double ResolveRequiredDiagonalPixels(
+        int frameWidth,
+        int frameHeight,
+        bool qrCodeEnabled,
+        double recognitionPercent = DefaultRecognitionPercent)
+    {
+        double absoluteMinimum = qrCodeEnabled
+            ? QrCodeMinDiagonal
+            : OneDimensionalMinDiagonal;
+        double ratioThresholdPixels =
+            DiagonalPixels(frameWidth, frameHeight)
+            * ResolveFrameDiagonalRatio(recognitionPercent);
+        return Math.Max(absoluteMinimum, ratioThresholdPixels);
+    }
+
+    internal static double DiagonalPixels(int width, int height)
+    {
+        if (width <= 0 || height <= 0)
+            return 0;
+        return Math.Sqrt(((double)width * width) + ((double)height * height));
+    }
+
 }

@@ -49,6 +49,44 @@ public sealed class GlobalKeyboardTrayListeningTests
     }
 
     [Fact]
+    public void GlobalKeyboardDelivery_PreservesUnicodeSkuScannedOutsideTheApp()
+    {
+        const uint vkPacket = 0xE7;
+        const string expectedSku = "X-0212A-9004-黑色-M";
+        var actual = new StringBuilder();
+
+        foreach (char character in expectedSku)
+        {
+            Assert.True(GlobalKeyboardHook.TryDecodeKey(
+                vkPacket,
+                character,
+                out char decoded));
+            actual.Append(decoded);
+        }
+
+        Assert.Equal(expectedSku, actual.ToString());
+    }
+
+    [Theory]
+    [InlineData(0x41u, 0x1Eu, 'A')]
+    [InlineData(0x31u, 0x02u, '1')]
+    [InlineData(0xBDu, 0x0Cu, '-')]
+    public void GlobalKeyboardDelivery_StillDecodesRegularScannerKeys(
+        uint virtualKey,
+        uint scanCode,
+        char expected)
+    {
+        Assert.True(GlobalKeyboardHook.TryDecodeKey(virtualKey, scanCode, out char decoded));
+        Assert.Equal(expected, decoded);
+    }
+
+    [Fact]
+    public void GlobalKeyboardDelivery_RejectsEmptyUnicodePacket()
+    {
+        Assert.False(GlobalKeyboardHook.TryDecodeKey(0xE7u, 0, out _));
+    }
+
+    [Fact]
     public void ExistingConfig_DefaultsToAskAndKeepsLegacyListeningFallback()
     {
         AppConfig config = JsonSerializer.Deserialize<AppConfig>(

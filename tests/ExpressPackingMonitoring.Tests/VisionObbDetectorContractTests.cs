@@ -90,4 +90,40 @@ public sealed class VisionObbDetectorContractTests
                 channelsFirst,
                 (VisionObbOutputLayout)outputLayoutValue));
     }
+
+    [Fact]
+    public void ShortEdgeExpansionUsesModelMetadataAndFallsBackToDefault()
+    {
+        Assert.Equal(
+            0.10,
+            VisionObbDetector.ResolveShortEdgeExpansion(
+                new Dictionary<string, string>
+                {
+                    ["packingproof.crop_short_edge_expansion"] = "0.10"
+                }),
+            6);
+        Assert.Equal(
+            0.05,
+            VisionObbDetector.ResolveShortEdgeExpansion(
+                new Dictionary<string, string>()),
+            6);
+    }
+
+    [Theory]
+    [InlineData("-0.1", 0.0)]
+    [InlineData("0.5", 0.25)]
+    [InlineData("invalid", 0.05)]
+    public void ShortEdgeExpansionMetadataIsClamped(
+        string configured,
+        double expected)
+    {
+        Assert.Equal(
+            expected,
+            VisionObbDetector.ResolveShortEdgeExpansion(
+                new Dictionary<string, string>
+                {
+                    ["packingproof.crop_short_edge_expansion"] = configured
+                }),
+            6);
+    }
 }

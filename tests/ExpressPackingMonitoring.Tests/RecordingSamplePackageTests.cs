@@ -124,13 +124,17 @@ public sealed class RecordingSamplePackageTests
                     Path.Combine(directory, "recording-a.mp4"),
                     new DateTime(2026, 3, 24, 10, 0, 0),
                     80,
-                    "发货"),
+                    "发货",
+                    TrackingNumber: "YT123456789012",
+                    RecordingOrderId: "YT123456789012"),
                 new RecordingSampleSource(
                     2,
                     Path.Combine(directory, "recording-b.mp4"),
                     new DateTime(2026, 6, 12, 14, 0, 0),
                     75,
-                    "发货")
+                    "发货",
+                    TrackingNumber: "SF987654321098",
+                    RecordingOrderId: "SCAN-987654321098")
             };
             string feedbackDirectory = Path.Combine(directory, "cache", "feedback");
             var service = new RecordingSamplePackageService(
@@ -168,9 +172,10 @@ public sealed class RecordingSamplePackageTests
             Assert.Contains("images/sample_0004.jpg", names);
             Assert.DoesNotContain("videos.db", names);
             Assert.DoesNotContain("config.json", names);
+            Assert.Contains("对应快递单号", ReadEntry(zip, "README.txt"));
 
             using JsonDocument manifest = JsonDocument.Parse(ReadEntry(zip, "manifest.json"));
-            Assert.Equal(2, manifest.RootElement.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(3, manifest.RootElement.GetProperty("schemaVersion").GetInt32());
             Assert.Equal(4, manifest.RootElement.GetProperty("imageCount").GetInt32());
             Assert.Equal(
                 RecordingSamplePackageService.SelectionRuleVersion,
@@ -187,6 +192,16 @@ public sealed class RecordingSamplePackageTests
                 .Select(sample => sample.GetProperty("capturePhase").GetString()!)
                 .ToArray();
             Assert.Equal(new[] { "start", "end", "start", "end" }, phases);
+            string[] trackingNumbers = manifest.RootElement
+                .GetProperty("samples")
+                .EnumerateArray()
+                .Select(sample => sample.GetProperty("trackingNumber").GetString()!)
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+            Assert.Equal(
+                new[] { "SF987654321098", "YT123456789012" },
+                trackingNumbers);
             foreach (JsonElement sample in manifest.RootElement
                          .GetProperty("samples")
                          .EnumerateArray())
@@ -196,6 +211,11 @@ public sealed class RecordingSamplePackageTests
                 Assert.Matches(
                     "^[0-9a-f]{32}$",
                     sample.GetProperty("sourceFingerprint").GetString()!);
+                Assert.False(string.IsNullOrWhiteSpace(
+                    sample.GetProperty("trackingNumber").GetString()));
+                Assert.False(string.IsNullOrWhiteSpace(
+                    sample.GetProperty("recordingOrderId").GetString()));
+                Assert.False(sample.TryGetProperty("sourceOrderId", out _));
                 string phase = sample.GetProperty("capturePhase").GetString()!;
                 string packingMode = sample.GetProperty("packingMode").GetString()!;
                 double position = sample.GetProperty("framePositionRatio").GetDouble();

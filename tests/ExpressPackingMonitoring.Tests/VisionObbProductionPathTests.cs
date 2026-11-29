@@ -201,6 +201,48 @@ public sealed class VisionObbProductionPathTests(ITestOutputHelper output)
         Assert.Equal(30, padded.Height);
     }
 
+    [Theory]
+    [InlineData(100, 40, 100, 42)]
+    [InlineData(40, 100, 42, 100)]
+    public void ShortEdgeExpansionOnlyExpandsShorterDimension(
+        double width,
+        double height,
+        double expectedWidth,
+        double expectedHeight)
+    {
+        var detection = new VisionObbDetection(
+            120,
+            120,
+            width,
+            height,
+            AngleDegrees: 0,
+            Score: 0.95f);
+
+        VisionObbDetection expanded =
+            CameraBarcodeObbDecoder.ExpandShortEdge(detection);
+
+        Assert.Equal(expectedWidth, expanded.Width, 6);
+        Assert.Equal(expectedHeight, expanded.Height, 6);
+    }
+
+    [Fact]
+    public void ShortEdgeExpansionSupportsModelSpecificRatio()
+    {
+        var detection = new VisionObbDetection(
+            120,
+            120,
+            80,
+            40,
+            AngleDegrees: 0,
+            Score: 0.95f);
+
+        VisionObbDetection expanded =
+            CameraBarcodeObbDecoder.ExpandShortEdge(detection, 0.10);
+
+        Assert.Equal(80, expanded.Width, 6);
+        Assert.Equal(44, expanded.Height, 6);
+    }
+
     [Fact]
     public void CachedObbDetectionsCanDecodeTheNextFrameWithoutAnotherModelRun()
     {

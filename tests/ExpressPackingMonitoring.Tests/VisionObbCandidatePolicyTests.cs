@@ -59,6 +59,28 @@ public sealed class VisionObbCandidatePolicyTests
     }
 
     [Fact]
+    public void SelectBest_RecognitionPercentAllowsFartherHighResolutionBarcode()
+    {
+        var waybill = Waybill(1280, 720, 1000, 700);
+        var barcode = Barcode(1280, 720, 180, 20);
+
+        Assert.Null(VisionObbCandidatePolicy.SelectBestDecodeCandidate(
+            [waybill, barcode],
+            frameWidth: 2560,
+            frameHeight: 1440,
+            qrCodeEnabled: false,
+            hasBarcodeClassSupport: true,
+            recognitionPercent: 8.5));
+        Assert.NotNull(VisionObbCandidatePolicy.SelectBestDecodeCandidate(
+            [waybill, barcode],
+            frameWidth: 2560,
+            frameHeight: 1440,
+            qrCodeEnabled: false,
+            hasBarcodeClassSupport: true,
+            recognitionPercent: 4));
+    }
+
+    [Fact]
     public void SelectBest_ReturnsOnlyOneCandidatePerFrame()
     {
         var waybill = Waybill(500, 400, 400, 300);

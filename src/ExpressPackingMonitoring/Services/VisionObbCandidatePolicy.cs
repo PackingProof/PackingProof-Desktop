@@ -14,7 +14,8 @@ internal static class VisionObbCandidatePolicy
         int frameWidth,
         int frameHeight,
         bool qrCodeEnabled,
-        bool hasBarcodeClassSupport)
+        bool hasBarcodeClassSupport,
+        double recognitionPercent = CameraBarcodeDecodeSizePolicy.DefaultRecognitionPercent)
     {
         IReadOnlyList<VisionObbDetection> candidates =
             SelectBestDecodeCandidates(
@@ -23,7 +24,8 @@ internal static class VisionObbCandidatePolicy
                 frameHeight,
                 qrCodeEnabled,
                 hasBarcodeClassSupport,
-                maxCandidates: 1);
+                maxCandidates: 1,
+                recognitionPercent: recognitionPercent);
         return candidates.Count > 0 ? candidates[0] : null;
     }
 
@@ -33,7 +35,8 @@ internal static class VisionObbCandidatePolicy
         int frameHeight,
         bool qrCodeEnabled,
         bool hasBarcodeClassSupport,
-        int maxCandidates)
+        int maxCandidates,
+        double recognitionPercent = CameraBarcodeDecodeSizePolicy.DefaultRecognitionPercent)
     {
         if (detections.Count == 0 || frameWidth <= 0 || frameHeight <= 0)
             return [];
@@ -63,7 +66,8 @@ internal static class VisionObbCandidatePolicy
                     height,
                     frameWidth,
                     frameHeight,
-                    qrCodeEnabled))
+                    qrCodeEnabled,
+                    recognitionPercent))
             {
                 continue;
             }

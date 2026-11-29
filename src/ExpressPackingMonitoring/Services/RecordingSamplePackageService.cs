@@ -198,6 +198,8 @@ internal sealed class RecordingSamplePackageService
                             imageBytes,
                             ComputeSha256(extraction.OutputPath),
                             sourceFingerprint,
+                            extraction.Pick.Source.TrackingNumber,
+                            extraction.Pick.Source.RecordingOrderId,
                             extraction.Pick.CapturePhase == RecordingSampleCapturePhase.Start
                                 ? "start"
                                 : "end",
@@ -342,7 +344,9 @@ internal sealed class RecordingSamplePackageService
                 record.StartTime,
                 record.DurationSeconds,
                 record.Mode,
-                record.StopReason))
+                record.StopReason,
+                FirstNonEmpty(record.TrackingNumber, record.OrderId),
+                record.OrderId?.Trim() ?? ""))
             .ToList();
     }
 
@@ -353,7 +357,7 @@ internal sealed class RecordingSamplePackageService
         string contributionId)
     {
         var manifest = new RecordingSampleManifest(
-            2,
+            3,
             DateTimeOffset.UtcNow,
             _appVersion,
             SelectionRuleVersion,
@@ -380,7 +384,7 @@ internal sealed class RecordingSamplePackageService
             $"图片数量：{imageCount}\r\n" +
             "本包只包含从本机历史录像中随机抽取的画面和 manifest.json，不包含录像、数据库、配置或运行日志。\r\n" +
             "每段入选录像会在开头和结尾的时间窗口内各抽取画面。\r\n" +
-            "manifest.json 包含匿名设备标识和录像来源指纹，仅用于区分贡献和去重。\r\n" +
+            "manifest.json 包含匿名设备标识、录像来源指纹和对应快递单号，仅用于训练、评估和贡献去重。\r\n" +
             BrandText.Apply("画面可能包含面单、人物或其他现场信息，请检查确认后再交给 PackingProof 维护者") + "。\r\n";
         File.WriteAllText(Path.Combine(stagingDir, "README.txt"), content, Encoding.UTF8);
     }
@@ -540,6 +544,11 @@ internal sealed class RecordingSamplePackageService
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
 
+    private static string FirstNonEmpty(params string?[] values) =>
+        values
+            .Select(value => value?.Trim() ?? "")
+            .FirstOrDefault(value => value.Length > 0) ?? "";
+
     private static string SanitizeExtractionError(string error)
     {
         if (string.IsNullOrWhiteSpace(error))
@@ -594,6 +603,8 @@ internal sealed record RecordingSampleManifestEntry(
     long SizeBytes,
     string Sha256,
     string SourceFingerprint,
+    string TrackingNumber,
+    string RecordingOrderId,
     string CapturePhase,
     string PackingMode,
     string SourceMonth,

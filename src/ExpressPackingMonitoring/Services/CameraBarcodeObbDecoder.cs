@@ -26,6 +26,8 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
     internal const double CenterWeight = 0.20;
     internal const double DirectCropMaxResidualAngleDegrees = 1;
     internal const double CropPaddingRatio = 0.04;
+    internal const double ShortEdgeExpansionRatio =
+        VisionObbModelPolicy.CropShortEdgeExpansionRatio;
     internal const double QuietZoneRatio = 0.08;
     private const long ObbDiagnosticsMinIntervalMs = 1500;
     private const double SlowGuideLogThresholdMs = 50;
@@ -33,6 +35,7 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
     private readonly CameraBarcodeFrameDecoder _standardDecoder;
     private readonly Func<(bool Enabled, string Path)> _settingsProvider;
     private readonly Func<bool> _decodeBarcodesProvider;
+    private readonly Func<double> _recognitionPercentProvider;
     private readonly IVisionObbDetectorFactory _detectorFactory;
     private IVisionObbDetector? _detector;
     private string? _loadedPath;
@@ -49,11 +52,14 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
         CameraBarcodeFrameDecoder standardDecoder,
         Func<(bool Enabled, string Path)>? settingsProvider = null,
         Func<bool>? decodeBarcodesProvider = null,
+        Func<double>? recognitionPercentProvider = null,
         IVisionObbDetectorFactory? detectorFactory = null)
     {
         _standardDecoder = standardDecoder;
         _settingsProvider = settingsProvider ?? (() => (false, ""));
         _decodeBarcodesProvider = decodeBarcodesProvider ?? (() => true);
+        _recognitionPercentProvider = recognitionPercentProvider
+            ?? (() => CameraBarcodeDecodeSizePolicy.DefaultRecognitionPercent);
         _detectorFactory = detectorFactory ?? VisionObbHost.DetectorFactory;
     }
 
@@ -301,7 +307,8 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
                 height,
                 frame.Width,
                 frame.Height,
-                _standardDecoder.QrCodeEnabledForDecoding);
+                _standardDecoder.QrCodeEnabledForDecoding,
+                ReadRecognitionPercent());
             if (!decodeAllowed)
             {
                 diagnostics.Add(DescribeCandidate(
@@ -433,7 +440,8 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
                 frame.Height,
                 _standardDecoder.QrCodeEnabledForDecoding,
                 HasBarcodeClassSupport(),
-                maxCandidates: 2);
+                maxCandidates: 2,
+                recognitionPercent: ReadRecognitionPercent());
         return candidates;
     }
 
@@ -482,9 +490,8 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
             frame.Width,
             frame.Height);
         double thresholdPercent =
-            (_standardDecoder.QrCodeEnabledForDecoding
-                ? CameraBarcodeDecodeSizePolicy.QrCodeMinFrameDiagonalRatio
-                : CameraBarcodeDecodeSizePolicy.OneDimensionalMinFrameDiagonalRatio)
+            CameraBarcodeDecodeSizePolicy.ResolveFrameDiagonalRatio(
+                ReadRecognitionPercent())
             * 100;
         return new VisionObbCandidateDiagnostic(
             frame.Width,
@@ -501,6 +508,25 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
             thresholdPercent,
             decodeAllowed,
             decoded);
+    }
+
+    private double ReadRecognitionPercent()
+    {
+        double value;
+        try
+        {
+            value = _recognitionPercentProvider();
+        }
+        catch
+        {
+            value = CameraBarcodeDecodeSizePolicy.DefaultRecognitionPercent;
+        }
+        return double.IsFinite(value)
+            ? Math.Clamp(
+                value,
+                CameraBarcodeDecodeSizePolicy.MinimumRecognitionPercent,
+                CameraBarcodeDecodeSizePolicy.MaximumRecognitionPercent)
+            : CameraBarcodeDecodeSizePolicy.DefaultRecognitionPercent;
     }
 
     private VisionObbTimingDiagnostic CreateTimingDiagnostic(
@@ -574,8 +600,14 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
     {
         long patchStarted = Stopwatch.GetTimestamp();
         using Mat sourcePatch = useDirectCrop
-            ? CreateDirectCropPatch(frame, detection)
-            : CreateRotatedPatch(frame, detection);
+            ? CreateDirectCropPatch(
+                frame,
+                detection,
+                CurrentShortEdgeExpansionRatio)
+            : CreateRotatedPatch(
+                frame,
+                detection,
+                CurrentShortEdgeExpansionRatio);
         using Mat patch = AddQuietZone(sourcePatch, QuietZoneRatio);
         double patchMs = Stopwatch.GetElapsedTime(patchStarted).TotalMilliseconds;
         string patchMode = useDirectCrop ? "direct_crop" : "affine_rotate";
@@ -844,12 +876,24 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
 
     internal static Mat CreateAxisAlignedPatch(
         Mat frame,
-        in VisionObbDetection detection)
+        in VisionObbDetection detection) =>
+        CreateAxisAlignedPatch(
+            frame,
+            detection,
+            VisionObbModelPolicy.CropShortEdgeExpansionRatio);
+
+    internal static Mat CreateAxisAlignedPatch(
+        Mat frame,
+        in VisionObbDetection detection,
+        double shortEdgeExpansionRatio)
     {
         if (frame == null || frame.IsDisposed || frame.Empty())
             return new Mat();
 
-        Point2f[] corners = VisionObbGeometry.ToCorners(detection);
+        VisionObbDetection expanded = ExpandShortEdge(
+            NormalizeLongEdge(detection),
+            shortEdgeExpansionRatio);
+        Point2f[] corners = VisionObbGeometry.ToCorners(expanded);
         double minX = corners.Min(point => point.X);
         double minY = corners.Min(point => point.Y);
         double maxX = corners.Max(point => point.X);
@@ -865,7 +909,7 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
         int padding = Math.Max(
             8,
             (int)Math.Round(
-                Math.Min(detection.Width, detection.Height) * CropPaddingRatio));
+                Math.Min(expanded.Width, expanded.Height) * CropPaddingRatio));
         int left = Math.Clamp(
             (int)Math.Floor(minX - padding),
             0,
@@ -885,9 +929,22 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
         return new Mat(frame, new Rect(left, top, right - left, bottom - top));
     }
 
-    internal static Mat CreateRotatedPatch(Mat frame, in VisionObbDetection detection)
+    internal static Mat CreateRotatedPatch(
+        Mat frame,
+        in VisionObbDetection detection) =>
+        CreateRotatedPatch(
+            frame,
+            detection,
+            VisionObbModelPolicy.CropShortEdgeExpansionRatio);
+
+    internal static Mat CreateRotatedPatch(
+        Mat frame,
+        in VisionObbDetection detection,
+        double shortEdgeExpansionRatio)
     {
-        VisionObbDetection normalized = NormalizeLongEdge(detection);
+        VisionObbDetection normalized = ExpandShortEdge(
+            NormalizeLongEdge(detection),
+            shortEdgeExpansionRatio);
         int paddedWidth = Math.Max(1, (int)Math.Round(normalized.Width));
         int paddedHeight = Math.Max(1, (int)Math.Round(normalized.Height));
         int padding = Math.Max(
@@ -930,10 +987,22 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
 
     internal static Mat CreateDirectCropPatch(
         Mat frame,
-        in VisionObbDetection detection)
+        in VisionObbDetection detection) =>
+        CreateDirectCropPatch(
+            frame,
+            detection,
+            VisionObbModelPolicy.CropShortEdgeExpansionRatio);
+
+    internal static Mat CreateDirectCropPatch(
+        Mat frame,
+        in VisionObbDetection detection,
+        double shortEdgeExpansionRatio)
     {
         VisionObbDetection normalized = NormalizeLongEdge(detection);
-        Mat axisAligned = CreateAxisAlignedPatch(frame, normalized);
+        Mat axisAligned = CreateAxisAlignedPatch(
+            frame,
+            normalized,
+            shortEdgeExpansionRatio);
         if (!ShouldRotateDirectCrop(normalized.AngleDegrees))
             return axisAligned;
 
@@ -955,6 +1024,34 @@ internal sealed class CameraBarcodeObbDecoder : IDisposable
             AngleDegrees = detection.AngleDegrees + 90
         };
     }
+
+    internal static VisionObbDetection ExpandShortEdge(
+        in VisionObbDetection detection,
+        double expansionRatio =
+            VisionObbModelPolicy.CropShortEdgeExpansionRatio)
+    {
+        if (!double.IsFinite(detection.Width)
+            || !double.IsFinite(detection.Height)
+            || detection.Width <= 0
+            || detection.Height <= 0)
+        {
+            return detection;
+        }
+
+        return detection.Width >= detection.Height
+            ? detection with
+            {
+                Height = detection.Height * (1 + expansionRatio)
+            }
+            : detection with
+            {
+                Width = detection.Width * (1 + expansionRatio)
+            };
+    }
+
+    private double CurrentShortEdgeExpansionRatio =>
+        _detector?.CropShortEdgeExpansionRatio
+        ?? VisionObbModelPolicy.CropShortEdgeExpansionRatio;
 
     public void Dispose()
     {

@@ -1528,6 +1528,7 @@ internal sealed partial class CameraBarcodeRecognitionService : IDisposable
         Func<TimeSpan>? visionFollowIntervalProvider = null,
         Func<bool>? cameraBarcodeDecodingEnabledProvider = null,
         Func<bool>? visionObbDecodingEnabledProvider = null,
+        Func<double>? barcodeRecognitionPercentProvider = null,
         IVisionObbDetectorFactory? visionObbDetectorFactory = null)
     {
         _candidateValidator = candidateValidator ?? throw new ArgumentNullException(nameof(candidateValidator));
@@ -1536,7 +1537,8 @@ internal sealed partial class CameraBarcodeRecognitionService : IDisposable
             visionObbProvider,
             cameraBarcodeDecodingEnabledProvider,
             visionObbDecodingEnabledProvider,
-            visionObbDetectorFactory);
+            barcodeRecognitionPercentProvider,
+            detectorFactory: visionObbDetectorFactory);
         _confirmationWindowProvider = confirmationWindowProvider;
         _confirmationHitsProvider = confirmationHitsProvider;
         _rearmDelayProvider = rearmDelayProvider;

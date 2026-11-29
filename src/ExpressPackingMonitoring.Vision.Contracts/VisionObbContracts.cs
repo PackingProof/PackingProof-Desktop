@@ -108,6 +108,7 @@ public static class VisionObbModelPolicy
     public const int InputSize = 640;
     public const float ScoreThreshold = 0.35f;
     public const float NmsThreshold = 0.45f;
+    public const double CropShortEdgeExpansionRatio = 0.05;
     public const int MaxDetections = 12;
 }
 
@@ -124,6 +125,8 @@ public interface IVisionObbDetector : IDisposable
 {
     string ExecutionProvider { get; }
     int ClassCount => 1;
+    double CropShortEdgeExpansionRatio =>
+        VisionObbModelPolicy.CropShortEdgeExpansionRatio;
     VisionObbDetectorTiming LastTiming => default;
     IReadOnlyList<VisionObbDetection> Detect(Mat frame);
 }

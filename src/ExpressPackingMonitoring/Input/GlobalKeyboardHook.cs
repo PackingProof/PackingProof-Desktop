@@ -31,6 +31,8 @@ namespace ExpressPackingMonitoring.Input
     {
         private const int WH_KEYBOARD_LL = 13;
         private const int WM_KEYDOWN = 0x0100;
+        private const uint VK_RETURN = 0x0D;
+        private const uint VK_PACKET = 0xE7;
 
         // 扫码枪判定：两次按键间隔不超过此毫秒数视为连续输入
         private const int MaxKeyIntervalMs = 100;
@@ -71,6 +73,16 @@ namespace ExpressPackingMonitoring.Input
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
         private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KbdLlHookStruct
+        {
+            internal uint VirtualKey;
+            internal uint ScanCode;
+            internal uint Flags;
+            internal uint Time;
+            internal UIntPtr ExtraInfo;
+        }
 
         public GlobalKeyboardHook()
         {
@@ -133,7 +145,7 @@ namespace ExpressPackingMonitoring.Input
                     return CallNextHookEx(_hookId, nCode, wParam, lParam);
                 }
 
-                int vkCode = Marshal.ReadInt32(lParam);
+                KbdLlHookStruct keyboard = Marshal.PtrToStructure<KbdLlHookStruct>(lParam);
                 var now = DateTime.Now;
                 double elapsed = _lastKeyTime == DateTime.MinValue
                     ? 0
@@ -146,17 +158,16 @@ namespace ExpressPackingMonitoring.Input
                     ClearBuffer();
                 }
 
-                if (vkCode == 0x0D) // Enter
+                if (keyboard.VirtualKey == VK_RETURN)
                 {
                     SubmitBufferByEnter();
                 }
                 else
                 {
-                    char? ch = VkCodeToChar(vkCode);
-                    if (ch.HasValue)
+                    if (TryDecodeKey(keyboard.VirtualKey, keyboard.ScanCode, out char ch))
                     {
                         bool hasBufferedChars = _buffer.Length > 0;
-                        _buffer.Append(ch.Value);
+                        _buffer.Append(ch);
                         if (hasBufferedChars && elapsed > 0)
                             _keyIntervalsMs.Add(elapsed);
                         ScheduleAutoSubmitCheck();
@@ -238,22 +249,39 @@ namespace ExpressPackingMonitoring.Input
             return foregroundPid == (uint)Environment.ProcessId;
         }
 
-        private static char? VkCodeToChar(int vkCode)
+        internal static bool TryDecodeKey(uint virtualKey, uint scanCode, out char character)
         {
+            // KEYEVENTF_UNICODE 输入的扫码枪会发送 VK_PACKET，真实字符在 scanCode 中。
+            // 中文 SKU 必须走这里，不能只按普通虚拟键码映射。
+            if (virtualKey == VK_PACKET && scanCode is > 0 and <= char.MaxValue)
+            {
+                character = (char)scanCode;
+                return true;
+            }
+
             // 数字 0-9
-            if (vkCode >= 0x30 && vkCode <= 0x39)
-                return (char)vkCode;
+            if (virtualKey >= 0x30 && virtualKey <= 0x39)
+            {
+                character = (char)virtualKey;
+                return true;
+            }
 
             // 字母 A-Z（统一大写，扫码枪通常输出大写）
-            if (vkCode >= 0x41 && vkCode <= 0x5A)
-                return (char)vkCode;
+            if (virtualKey >= 0x41 && virtualKey <= 0x5A)
+            {
+                character = (char)virtualKey;
+                return true;
+            }
 
             // 小键盘数字 0-9
-            if (vkCode >= 0x60 && vkCode <= 0x69)
-                return (char)('0' + (vkCode - 0x60));
+            if (virtualKey >= 0x60 && virtualKey <= 0x69)
+            {
+                character = (char)('0' + (virtualKey - 0x60));
+                return true;
+            }
 
             // 常见分隔符
-            return vkCode switch
+            character = virtualKey switch
             {
                 0xBD => '-',  // OEM Minus
                 0xBB => '=',  // OEM Plus (=)
@@ -265,8 +293,9 @@ namespace ExpressPackingMonitoring.Input
                 0xDB => '[',  // OEM [
                 0xDD => ']',  // OEM ]
                 0xDC => '\\', // OEM \
-                _ => null
+                _ => '\0'
             };
+            return character != '\0';
         }
 
         public void Dispose()

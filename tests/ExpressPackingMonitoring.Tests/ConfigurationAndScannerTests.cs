@@ -1412,6 +1412,13 @@ public sealed class ConfigurationAndScannerTests
                 DefaultSpeechCatalog.Prompts,
                 item => item.Text == prompt && item.VoiceStyle == AlertVoiceStyle.Warning);
         }
+        Assert.Contains(
+            DefaultSpeechCatalog.Prompts,
+            item => item.Text == DefaultSpeechCatalog.PreviewSample
+                && item.VoiceStyle == AlertVoiceStyle.Normal);
+        Assert.DoesNotContain(
+            DefaultSpeechCatalog.Prompts,
+            item => item.Text == DefaultSpeechCatalog.RetiredPreviewSample);
         Assert.DoesNotContain(DefaultSpeechCatalog.Prompts, item => item.Text == "摄像头已唤醒");
         Assert.DoesNotContain(DefaultSpeechCatalog.Prompts, item => item.Text == "摄像头已休眠");
     }

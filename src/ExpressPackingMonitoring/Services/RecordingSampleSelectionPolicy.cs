@@ -6,7 +6,9 @@ internal sealed record RecordingSampleSource(
     DateTime StartTime,
     double DurationSeconds,
     string Mode = "",
-    string StopReason = "")
+    string StopReason = "",
+    string TrackingNumber = "",
+    string RecordingOrderId = "")
 {
     internal bool UsesSameCodeCapture =>
         RecordingSampleSelectionPolicy.IsSameCodeStopReason(StopReason);
@@ -30,7 +32,7 @@ internal enum RecordingSampleCapturePhase
 /// </summary>
 internal static class RecordingSampleSelectionPolicy
 {
-    internal const int DefaultTargetCount = 200;
+    internal const int DefaultTargetCount = 100;
     internal const double CaptureWindowRatio = 0.30;
     internal const double CaptureWindowMaxSeconds = 20;
 

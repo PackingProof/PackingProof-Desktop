@@ -328,7 +328,7 @@ public sealed class VisionObbDetectorTests(ITestOutputHelper output)
         using Mat patch = CameraBarcodeObbDecoder.CreateRotatedPatch(frame, detection);
 
         Assert.InRange(patch.Width, 108, 116);
-        Assert.InRange(patch.Height, 38, 46);
+        Assert.InRange(patch.Height, 46, 50);
         Assert.False(patch.Empty());
     }
 

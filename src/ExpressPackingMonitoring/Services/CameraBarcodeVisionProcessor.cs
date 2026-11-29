@@ -20,12 +20,14 @@ internal sealed class CameraBarcodeVisionProcessor : IDisposable
         Func<(bool Enabled, string Path)>? visionObbProvider,
         Func<bool>? cameraBarcodeDecodingEnabledProvider,
         Func<bool>? visionObbDecodingEnabledProvider,
+        Func<double>? barcodeRecognitionPercentProvider = null,
         IVisionObbDetectorFactory? detectorFactory = null)
     {
         _decoder = new CameraBarcodeObbDecoder(
             standardDecoder,
             visionObbProvider,
             visionObbDecodingEnabledProvider,
+            barcodeRecognitionPercentProvider,
             detectorFactory);
         _cameraBarcodeDecodingEnabledProvider =
             cameraBarcodeDecodingEnabledProvider ?? (() => true);
