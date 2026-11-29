@@ -12,7 +12,6 @@ namespace ExpressPackingMonitoring.UI
         private readonly Func<bool> _isRecordingProvider;
         private readonly CancellationTokenSource _downloadCancellation = new();
         private bool _openFullDownloadPage;
-        private bool _restartForLauncherUpdate;
         private bool _isShownAsDialog;
         private bool _isClosed;
 
@@ -88,14 +87,6 @@ namespace ExpressPackingMonitoring.UI
             if (_openFullDownloadPage)
             {
                 OpenFullDownloadPageRequested = true;
-                CompleteDialog(true);
-                return;
-            }
-
-            if (_restartForLauncherUpdate)
-            {
-                // 启动器已经换好了，但只有它下次启动才会应用新载荷：直接走"重启升级"，别在这里空等。
-                RestartRequested = true;
                 CompleteDialog(true);
                 return;
             }
@@ -178,15 +169,6 @@ namespace ExpressPackingMonitoring.UI
                     DownloadButton.Content = "打开完整更新页面";
                     DownloadButton.IsEnabled = true;
                     LaterButton.IsEnabled = true;
-                    break;
-
-                case AppPatchPreparationStatus.LauncherUpdateRequired:
-                    DownloadProgressBar.Visibility = Visibility.Collapsed;
-                    DownloadStatusText.Text = preparation.Message;
-                    DownloadButton.Content = "立即重启升级";
-                    DownloadButton.IsEnabled = true;
-                    LaterButton.IsEnabled = true;
-                    _restartForLauncherUpdate = true;
                     break;
 
                 default:

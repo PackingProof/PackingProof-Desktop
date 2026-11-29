@@ -2573,11 +2573,6 @@ namespace ExpressPackingMonitoring.UI
             return false;
         }
 
-        private void OpenRepository_Click(object sender, RoutedEventArgs e)
-        {
-            OpenExternalUrl(BrandMetadata.WebsiteUrl);
-        }
-
         private async void ExportDiagnosticLogs_Click(object sender, RoutedEventArgs e)
         {
             Button diagnosticButton = sender as Button;

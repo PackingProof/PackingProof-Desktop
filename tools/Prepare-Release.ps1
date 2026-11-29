@@ -4,7 +4,7 @@ param(
     [string]$VisionObb = "auto",
     [string]$PatchBaselineVersion = "0.0.100",
     [string]$BaselineAppDir = "",
-    [ValidateSet("gitee", "github", "auto")]
+    [ValidateSet("gitee", "github", "auto", "region")]
     [string]$DownloadSource = "github",
     [switch]$ConfirmManualCoreChecks,
     [switch]$SkipTtsCacheGeneration,

@@ -37,6 +37,9 @@ public static class BrandMetadata
     public static string LicenseUrl => Get("Brand.LicenseUrl");
     public static string SupportEmail => Get("Brand.SupportEmail");
     public static string RepositorySlug => Get("Brand.RepositorySlug");
+    public static bool HasRepository => HasConfiguredRepository(
+        GetOptional("Brand.RepositorySlug"),
+        GetOptional("Brand.WebsiteUrl"));
     public static string UpdateGiteeCheckUrl => Get("Brand.UpdateGiteeCheckUrl");
     public static string UpdateGithubCheckUrl => Get("Brand.UpdateGithubCheckUrl");
     public static string PatchDownloadBaseUrl => Get("Brand.PatchDownloadBaseUrl");
@@ -88,6 +91,10 @@ public static class BrandMetadata
 
     private static string GetOptional(string key) =>
         Values.TryGetValue(key, out string? value) ? value : "";
+
+    internal static bool HasConfiguredRepository(string? repositorySlug, string? websiteUrl) =>
+        !string.IsNullOrWhiteSpace(repositorySlug)
+        && !string.IsNullOrWhiteSpace(websiteUrl);
 
     private static string GetLocalized(string key)
     {

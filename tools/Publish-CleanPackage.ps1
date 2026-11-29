@@ -18,7 +18,7 @@ param(
     [ValidateSet("lzma2/normal", "lzma2/max", "lzma2/ultra64")]
     [string]$InstallerCompression = "lzma2/ultra64",
     [string]$PatchBaselineVersion = "0.0.100",
-    [ValidateSet("gitee", "github", "auto")]
+    [ValidateSet("gitee", "github", "auto", "region")]
     [string]$DownloadSource = "github",
     [switch]$IncludeFullZip,
     [switch]$IncludeSevenZip,
@@ -1946,6 +1946,12 @@ $launcherExecutableHash = ([string]$launcherBaseline.package.executable_sha256).
 $launcherExecutableSize = [long]$launcherBaseline.package.executable_size
 $launcherPackageHash = ([string]$launcherBaseline.package.sha256).ToLowerInvariant()
 $launcherPackageSize = [long]$launcherBaseline.package.size
+$launcherRequiredAppProtocol = if ($null -ne $launcherBaseline.PSObject.Properties["required_app_protocol"]) {
+    [math]::Max(0, [int]$launcherBaseline.required_app_protocol)
+}
+else {
+    0
+}
 Assert-LauncherFile `
     -Path $launcherExe `
     -ExpectedSize $launcherExecutableSize `
@@ -2303,7 +2309,7 @@ $launcherPackageInfo["sha256"] = $launcherPackageHash
 $launcherPackageInfo["executable_size"] = $launcherExecutableSize
 $launcherPackageInfo["executable_sha256"] = $launcherExecutableHash
 # 反向时序：换了新启动器、而它需要更新的主程序时才填（0 = 不要求）。见 UpdateCore\LauncherProtocol.cs。
-$launcherPackageInfo["required_app_protocol"] = 0
+$launcherPackageInfo["required_app_protocol"] = $launcherRequiredAppProtocol
 $updateManifest["launcher_package"] = $launcherPackageInfo
 if ($patchSupported) {
     $patchPackageInfo = [ordered]@{}

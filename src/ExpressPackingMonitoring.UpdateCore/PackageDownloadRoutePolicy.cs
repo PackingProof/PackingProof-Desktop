@@ -11,8 +11,9 @@ public static class PackageDownloadRoutePolicy
     /// <summary>
     /// 挑主用下载源。
     ///
-    /// 更新清单可以用 <c>download_source</c> 指定 gitee / github / auto：
-    /// 缺省由调用方按 gitee 处理；auto 时才按"谁把更新清单送到手里"选择。
+    /// 更新清单可以用 <c>download_source</c> 指定 gitee / github / auto / region：
+    /// 清单缺少或无法识别下载来源时，调用方统一传 region；auto 按"谁把更新清单送到手里"选择，
+    /// region 按当前 Windows 地区选择（中国大陆优先 Gitee，其它地区优先 GitHub）。
     /// 已经连续失败到阈值时仍然听失败记录的（比偏好更可信）。
     /// </summary>
     public static PackageDownloadRoute Resolve(
@@ -23,7 +24,8 @@ public static class PackageDownloadRoutePolicy
         int consecutiveGithubFailures,
         int fallbackThreshold,
         string? manifestSourceUrl = null,
-        string? preferredSource = null)
+        string? preferredSource = null,
+        bool? regionPrefersGitee = null)
     {
         string github = FirstValid(githubUrl, derivedGithubUrl);
         string gitee = FirstValid(giteeUrl, legacyUrl);
@@ -41,6 +43,8 @@ public static class PackageDownloadRoutePolicy
             preferGitee = true;
         else if (bothHostsAvailable && preference == "github")
             preferGitee = false;
+        else if (bothHostsAvailable && preference == "region")
+            preferGitee = regionPrefersGitee ?? UpdateRegionPolicy.PrefersGitee();
         else
             preferGitee = bothHostsAvailable && IsGiteeHost(manifestSourceUrl);
         if (bothHostsAvailable

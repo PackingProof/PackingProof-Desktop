@@ -31,6 +31,106 @@ public sealed class AppPatchDownloadServiceTests
                 fixture.PendingDirectory,
                 "PackingProof_AppPatch_v1.2.3.zip")));
         Assert.True(File.Exists(Path.Combine(fixture.PendingDirectory, "update_manifest.json")));
+        Assert.Equal(1, fixture.LauncherChecks);
+    }
+
+    [Fact]
+    public async Task ManualUpdate_AppliesRequiredLauncherThenContinuesDownloadingAppPatch()
+    {
+        using var fixture = new AppPatchFixture();
+        byte[] package = "valid-patch"u8.ToArray();
+        fixture.AddRelease(
+            "1.2.3",
+            "0.0.0",
+            package,
+            requiredLauncherProtocol: LauncherProtocol.RuntimeLayoutPayloads);
+        fixture.SetLauncherUpdateOutcome(LauncherUpdateOutcome.Applied);
+
+        AppPatchPreparationResult result = await fixture.PrepareAsync("1.2.3");
+
+        Assert.True(result.Status == AppPatchPreparationStatus.Ready, result.Message);
+        Assert.Contains("根目录启动器已更新", result.Message, StringComparison.Ordinal);
+        Assert.Contains("重启后会一次完成安装", result.Message, StringComparison.Ordinal);
+        Assert.Equal(1, fixture.LauncherChecks);
+        Assert.Contains(fixture.PackageUrlFor("1.2.3"), fixture.Requests);
+        Assert.True(
+            fixture.Requests.IndexOf(fixture.PackageUrlFor("1.2.3"))
+            >= fixture.RequestCountAtLauncherCheck);
+        Assert.Equal(
+            package,
+            File.ReadAllBytes(Path.Combine(
+                fixture.PendingDirectory,
+                "PackingProof_AppPatch_v1.2.3.zip")));
+    }
+
+    [Fact]
+    public async Task ManualUpdate_WhenLauncherRequiresNewerApp_DownloadsAppFirstAndSchedulesLauncher()
+    {
+        using var fixture = new AppPatchFixture();
+        byte[] package = "app-first-patch"u8.ToArray();
+        fixture.AddRelease("1.2.3", "0.0.0", package);
+        fixture.SetLauncherUpdateOutcome(LauncherUpdateOutcome.RequiresNewerApp);
+
+        AppPatchPreparationResult result = await fixture.PrepareAsync("1.2.3");
+
+        Assert.True(result.Status == AppPatchPreparationStatus.Ready, result.Message);
+        Assert.Contains("当前启动器要求先更新 APP", result.Message, StringComparison.Ordinal);
+        Assert.Contains("自动继续更新启动器", result.Message, StringComparison.Ordinal);
+        Assert.Contains(fixture.PackageUrlFor("1.2.3"), fixture.Requests);
+        Assert.True(LauncherUpdateService.HasAfterAppUpdateRequest(fixture.UpdatesDirectory));
+        Assert.Equal(
+            package,
+            File.ReadAllBytes(Path.Combine(
+                fixture.PendingDirectory,
+                "PackingProof_AppPatch_v1.2.3.zip")));
+    }
+
+    [Fact]
+    public async Task BaselineStep_UsesCompatibleHistoricalLauncherBeforeDownloadingIntermediateApp()
+    {
+        using var fixture = new AppPatchFixture();
+        byte[] intermediatePackage = "intermediate-patch"u8.ToArray();
+        fixture.AddRelease("9.9.9", "9.0.0", "latest-patch"u8.ToArray());
+        fixture.AddBaselineRelease(
+            "9.0.0",
+            "0.0.0",
+            intermediatePackage,
+            requiredLauncherProtocol: LauncherProtocol.RuntimeLayoutPayloads);
+        fixture.SetLauncherUpdateOutcome(LauncherUpdateOutcome.RequiresNewerApp);
+        fixture.SetManifestLauncherUpdateOutcome(LauncherUpdateOutcome.Applied);
+
+        AppPatchPreparationResult result = await fixture.PrepareAsync("9.9.9");
+
+        Assert.True(result.Status == AppPatchPreparationStatus.Ready, result.Message);
+        Assert.Contains("兼容启动器已更新", result.Message, StringComparison.Ordinal);
+        Assert.Equal(1, fixture.ManifestLauncherChecks);
+        Assert.True(LauncherUpdateService.HasAfterAppUpdateRequest(fixture.UpdatesDirectory));
+        Assert.Equal(
+            intermediatePackage,
+            File.ReadAllBytes(Path.Combine(
+                fixture.PendingDirectory,
+                "PackingProof_AppPatch_v9.0.0.zip")));
+    }
+
+    [Fact]
+    public async Task BaselineStep_ReportsCycleWhenHistoricalLauncherAlsoRequiresNewerApp()
+    {
+        using var fixture = new AppPatchFixture();
+        fixture.AddRelease("9.9.9", "9.0.0", "latest-patch"u8.ToArray());
+        fixture.AddBaselineRelease(
+            "9.0.0",
+            "0.0.0",
+            "intermediate-patch"u8.ToArray(),
+            requiredLauncherProtocol: LauncherProtocol.RuntimeLayoutPayloads);
+        fixture.SetLauncherUpdateOutcome(LauncherUpdateOutcome.RequiresNewerApp);
+        fixture.SetManifestLauncherUpdateOutcome(LauncherUpdateOutcome.RequiresNewerApp);
+
+        AppPatchPreparationResult result = await fixture.PrepareAsync("9.9.9");
+
+        Assert.Equal(AppPatchPreparationStatus.Failed, result.Status);
+        Assert.Contains("兼容启动器", result.Message, StringComparison.Ordinal);
+        Assert.Contains("无法应用", result.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(fixture.PendingDirectory));
     }
 
     [Fact]
@@ -430,6 +530,8 @@ public sealed class AppPatchDownloadServiceTests
         private readonly RoutingHandler _handler = new();
         private readonly HttpClient _client;
         private readonly AppPatchDownloadService _service;
+        private LauncherUpdateOutcome _launcherUpdateOutcome = LauncherUpdateOutcome.Unchanged;
+        private LauncherUpdateOutcome _manifestLauncherUpdateOutcome = LauncherUpdateOutcome.Unchanged;
 
         internal AppPatchFixture()
         {
@@ -441,14 +543,38 @@ public sealed class AppPatchDownloadServiceTests
                 "launcher"u8.ToArray());
             Directory.CreateDirectory(UpdatesDirectory);
             _client = new HttpClient(_handler);
-            _service = new AppPatchDownloadService(_client, UpdatesDirectory, appDirectory);
+            _service = new AppPatchDownloadService(
+                _client,
+                UpdatesDirectory,
+                appDirectory,
+                _client,
+                (_, _, _) =>
+                {
+                    LauncherChecks++;
+                    RequestCountAtLauncherCheck = Requests.Count;
+                    return Task.FromResult(_launcherUpdateOutcome);
+                },
+                (_, _, _) =>
+                {
+                    ManifestLauncherChecks++;
+                    return Task.FromResult(_manifestLauncherUpdateOutcome);
+                });
         }
 
+        internal int LauncherChecks { get; private set; }
+        internal int ManifestLauncherChecks { get; private set; }
+        internal int RequestCountAtLauncherCheck { get; private set; }
         internal string UpdatesDirectory => Path.Combine(_root, "updates");
         internal string PendingDirectory => Path.Combine(UpdatesDirectory, "pending");
         internal List<string> Requests => _handler.Requests;
         internal IReadOnlyList<string> RangeHeaders => _handler.RangeHeaders;
         internal string SourceUrl => ApiBase + "/releases/latest";
+
+        internal void SetLauncherUpdateOutcome(LauncherUpdateOutcome outcome) =>
+            _launcherUpdateOutcome = outcome;
+
+        internal void SetManifestLauncherUpdateOutcome(LauncherUpdateOutcome outcome) =>
+            _manifestLauncherUpdateOutcome = outcome;
 
         internal string PartialPathFor(string version) => Path.Combine(
             UpdatesDirectory,
@@ -490,7 +616,8 @@ public sealed class AppPatchDownloadServiceTests
             string baseline,
             byte[] package,
             string? advertisedHash = null,
-            long? advertisedSize = null)
+            long? advertisedSize = null,
+            int requiredLauncherProtocol = 0)
         {
             _packages[version] = package;
             string manifestUrl = ManifestUrlFor(version);
@@ -500,7 +627,8 @@ public sealed class AppPatchDownloadServiceTests
                 baseline,
                 packageUrl,
                 advertisedHash ?? Convert.ToHexString(SHA256.HashData(package)).ToLowerInvariant(),
-                advertisedSize ?? package.Length);
+                advertisedSize ?? package.Length,
+                requiredLauncherProtocol);
             _handler.Add(manifestUrl, Encoding.UTF8.GetBytes(manifest), "application/json");
             _handler.Add(packageUrl, package, "application/zip");
         }
@@ -551,9 +679,15 @@ public sealed class AppPatchDownloadServiceTests
             string version,
             string baseline,
             byte[] package,
-            string? advertisedHash = null)
+            string? advertisedHash = null,
+            int requiredLauncherProtocol = 0)
         {
-            AddRelease(version, baseline, package, advertisedHash);
+            AddRelease(
+                version,
+                baseline,
+                package,
+                advertisedHash,
+                requiredLauncherProtocol: requiredLauncherProtocol);
             string manifestUrl = ManifestBase + $"update-{version}.json";
             string release =
                 $$"""
@@ -687,8 +821,12 @@ public sealed class AppPatchDownloadServiceTests
             string baseline,
             string packageUrl,
             string sha256,
-            long size)
+            long size,
+            int requiredLauncherProtocol = 0)
         {
+            string protocolLine = requiredLauncherProtocol > 0
+                ? $",\n    \"required_launcher_protocol\": {requiredLauncherProtocol}"
+                : "";
             return
                 $$"""
                 {
@@ -701,7 +839,7 @@ public sealed class AppPatchDownloadServiceTests
                     "type": "baseline_patch",
                     "url": "{{packageUrl}}",
                     "sha256": "{{sha256}}",
-                    "size": {{size}}
+                    "size": {{size}}{{protocolLine}}
                   }
                 }
                 """;

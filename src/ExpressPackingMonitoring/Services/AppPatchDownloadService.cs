@@ -16,8 +16,6 @@ internal enum AppPatchPreparationStatus
     AlreadyReady,
     FullPackageRequired,
     Busy,
-    /// <summary>这次补丁要求更新的启动器：启动器已经先更新好了，需要重启软件让新启动器接手。</summary>
-    LauncherUpdateRequired,
     Failed
 }
 
@@ -59,9 +57,17 @@ internal sealed class AppPatchDownloadService
     private readonly HttpClient _packageClient;
     private readonly string _updatesDirectory;
     private readonly string _appBaseDirectory;
+    private readonly Func<bool, CancellationToken, bool, Task<LauncherUpdateOutcome>>? _launcherUpdater;
+    private readonly Func<JsonElement, string, CancellationToken, Task<LauncherUpdateOutcome>>? _manifestLauncherUpdater;
 
     internal AppPatchDownloadService()
-        : this(SharedClient, AppPaths.UpdatesCacheDir, AppContext.BaseDirectory, SharedPackageClient)
+        : this(
+            SharedClient,
+            AppPaths.UpdatesCacheDir,
+            AppContext.BaseDirectory,
+            SharedPackageClient,
+            UpdateLauncherAsync,
+            UpdateLauncherFromManifestAsync)
     {
     }
 
@@ -78,11 +84,40 @@ internal sealed class AppPatchDownloadService
         string updatesDirectory,
         string appBaseDirectory,
         HttpClient packageClient)
+        : this(client, updatesDirectory, appBaseDirectory, packageClient, launcherUpdater: null)
+    {
+    }
+
+    internal AppPatchDownloadService(
+        HttpClient client,
+        string updatesDirectory,
+        string appBaseDirectory,
+        HttpClient packageClient,
+        Func<bool, CancellationToken, bool, Task<LauncherUpdateOutcome>>? launcherUpdater)
+        : this(
+            client,
+            updatesDirectory,
+            appBaseDirectory,
+            packageClient,
+            launcherUpdater,
+            manifestLauncherUpdater: null)
+    {
+    }
+
+    internal AppPatchDownloadService(
+        HttpClient client,
+        string updatesDirectory,
+        string appBaseDirectory,
+        HttpClient packageClient,
+        Func<bool, CancellationToken, bool, Task<LauncherUpdateOutcome>>? launcherUpdater,
+        Func<JsonElement, string, CancellationToken, Task<LauncherUpdateOutcome>>? manifestLauncherUpdater)
     {
         _client = client;
         _packageClient = packageClient;
         _updatesDirectory = Path.GetFullPath(updatesDirectory);
         _appBaseDirectory = Path.GetFullPath(appBaseDirectory);
+        _launcherUpdater = launcherUpdater;
+        _manifestLauncherUpdater = manifestLauncherUpdater;
     }
 
     /// <summary>增量包下载客户端的总超时（守卫用例用来盯住"不能套 75 秒总时长"这条不变量）。</summary>
@@ -131,6 +166,29 @@ internal sealed class AppPatchDownloadService
                 return FullPackage(update, "此版本未提供可用的增量包", fallbackUrl, descriptor.FullDownloadFallbackUrl);
             if (!IsPatchUsable(descriptor))
                 return FullPackage(update, "增量更新信息不完整", fallbackUrl, descriptor.FullDownloadFallbackUrl);
+            if (CompareVersions(descriptor.LatestVersion, AppVersion.Current) <= 0)
+            {
+                return new AppPatchPreparationResult(
+                    AppPatchPreparationStatus.AlreadyReady,
+                    "当前版本已不低于更新版本");
+            }
+
+            LauncherUpdateOutcome launcherOutcome = LauncherUpdateOutcome.Unchanged;
+            if (_launcherUpdater is not null)
+            {
+                progress?.Report(new AppPatchDownloadProgress("正在检查并更新根目录启动器"));
+                launcherOutcome = await _launcherUpdater(true, cancellationToken, true);
+                if (launcherOutcome == LauncherUpdateOutcome.Applied)
+                    progress?.Report(new AppPatchDownloadProgress(
+                        "根目录启动器已更新，继续准备应用更新"));
+                else if (launcherOutcome == LauncherUpdateOutcome.RequiresNewerApp)
+                {
+                    LauncherUpdateService.RequestAfterAppUpdate(_updatesDirectory);
+                    progress?.Report(new AppPatchDownloadProgress(
+                        "当前启动器要求先更新 APP，继续准备应用更新"));
+                }
+            }
+
             if (CompareVersions(AppVersion.Current, descriptor.PatchBaselineVersion) < 0)
             {
                 AppPatchPreparationResult? stepUp = await TryPrepareBaselineStepAsync(
@@ -139,18 +197,16 @@ internal sealed class AppPatchDownloadService
                     progress,
                     cancellationToken);
                 if (stepUp != null)
+                {
+                    if (launcherOutcome == LauncherUpdateOutcome.RequiresNewerApp)
+                        LauncherUpdateService.RequestAfterAppUpdate(_updatesDirectory);
                     return stepUp;
+                }
                 return FullPackage(
                     update,
                     $"当前版本低于增量更新基线 {descriptor.PatchBaselineVersion}，且未找到可先升级到基线版本的增量包",
                     fallbackUrl,
                     descriptor.FullDownloadFallbackUrl);
-            }
-            if (CompareVersions(descriptor.LatestVersion, AppVersion.Current) <= 0)
-            {
-                return new AppPatchPreparationResult(
-                    AppPatchPreparationStatus.AlreadyReady,
-                    "当前版本已不低于更新版本");
             }
 
             // 这份补丁要求更新的启动器（例如载荷只能由新启动器落盘）时：先把启动器更新掉，绝不先下几十兆。
@@ -169,12 +225,6 @@ internal sealed class AppPatchDownloadService
                         LauncherProtocol.ReadState(_updatesDirectory, launcherPath),
                         descriptor.PatchPackage.RequiredLauncherProtocol))
                 {
-                    progress?.Report(new AppPatchDownloadProgress("这次更新需要新版启动器，正在先更新启动器"));
-                    LauncherUpdateOutcome launcherOutcome = await new LauncherUpdateService().CheckAndApplyAsync(
-                        enabled: true,
-                        cancellationToken,
-                        force: true);
-
                     if (!LauncherRequirementSatisfiedAfterUpdate(
                             launcherOutcome,
                             LauncherProtocol.ReadState(_updatesDirectory, launcherPath),
@@ -186,21 +236,41 @@ internal sealed class AppPatchDownloadService
                             fallbackUrl,
                             descriptor.FullDownloadFallbackUrl);
                     }
-
-                    return new AppPatchPreparationResult(
-                        AppPatchPreparationStatus.LauncherUpdateRequired,
-                        "这次更新需要新版启动器，已自动更新完成（约 3MB）。重启软件后由新启动器完成这次升级",
-                        fallbackUrl,
-                        descriptor.FullDownloadFallbackUrl);
                 }
             }
 
-            return await DownloadAndPublishAsync(
+            AppPatchPreparationResult prepared = await DownloadAndPublishAsync(
                 descriptor,
                 manifestJson,
                 manifestSourceUrl,
                 progress,
                 cancellationToken);
+            if (prepared.Status is not (
+                    AppPatchPreparationStatus.Ready
+                    or AppPatchPreparationStatus.AlreadyReady))
+            {
+                return prepared;
+            }
+
+            if (launcherOutcome == LauncherUpdateOutcome.RequiresNewerApp)
+            {
+                return prepared with
+                {
+                    Message = $"当前启动器要求先更新 APP；版本 {descriptor.LatestVersion} 的补丁已准备完成。"
+                        + "重启安装新 APP 后，会自动继续更新启动器"
+                };
+            }
+
+            if (launcherOutcome != LauncherUpdateOutcome.Applied)
+                return prepared;
+
+            return prepared with
+            {
+                Message = prepared.Status == AppPatchPreparationStatus.Ready
+                    ? $"根目录启动器已更新；版本 {descriptor.LatestVersion} 的补丁已下载并校验。"
+                        + "重启后会一次完成安装"
+                    : "根目录启动器已更新；应用补丁已经准备好。重启后会一次完成安装"
+            };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -220,6 +290,21 @@ internal sealed class AppPatchDownloadService
                 failureFallbackPage);
         }
     }
+
+    private static Task<LauncherUpdateOutcome> UpdateLauncherAsync(
+        bool enabled,
+        CancellationToken cancellationToken,
+        bool force) =>
+        new LauncherUpdateService().CheckAndApplyAsync(enabled, cancellationToken, force);
+
+    private static Task<LauncherUpdateOutcome> UpdateLauncherFromManifestAsync(
+        JsonElement manifest,
+        string manifestSourceUrl,
+        CancellationToken cancellationToken) =>
+        new LauncherUpdateService().ApplyPackageFromManifestAsync(
+            manifest,
+            manifestSourceUrl,
+            cancellationToken);
 
     private async Task<AppPatchPreparationResult?> TryPrepareBaselineStepAsync(
         UpdateCheckResult update,
@@ -274,6 +359,38 @@ internal sealed class AppPatchDownloadService
                 if (string.IsNullOrWhiteSpace(stepDescriptor.PatchBaselineVersion)
                     || CompareVersions(AppVersion.Current, stepDescriptor.PatchBaselineVersion) >= 0)
                 {
+                    bool stepLauncherUpdated = false;
+                    if (stepDescriptor.PatchPackage.RequiredLauncherProtocol > 0
+                        && LauncherUpdateService.TryResolveInstalledLauncher(
+                            _appBaseDirectory,
+                            out string stepLauncherPath)
+                        && !LauncherProtocol.Satisfies(
+                            LauncherProtocol.ReadState(_updatesDirectory, stepLauncherPath),
+                            stepDescriptor.PatchPackage.RequiredLauncherProtocol))
+                    {
+                        progress?.Report(new AppPatchDownloadProgress(
+                            $"正在为中间版本 {stepDescriptor.LatestVersion} 准备兼容启动器"));
+                        LauncherUpdateOutcome stepLauncherOutcome =
+                            _manifestLauncherUpdater is null
+                                ? LauncherUpdateOutcome.Unchanged
+                                : await _manifestLauncherUpdater(
+                                    step.Manifest.RootElement,
+                                    step.ManifestUrl,
+                                    cancellationToken);
+                        if (!LauncherRequirementSatisfiedAfterUpdate(
+                                stepLauncherOutcome,
+                                LauncherProtocol.ReadState(_updatesDirectory, stepLauncherPath),
+                                stepDescriptor.PatchPackage.RequiredLauncherProtocol))
+                        {
+                            return new AppPatchPreparationResult(
+                                AppPatchPreparationStatus.Failed,
+                                $"升级到中间版本 {stepDescriptor.LatestVersion} 需要兼容启动器，但该版本锁定的启动器包无法应用",
+                                stepDescriptor.FullDownloadUrl,
+                                stepDescriptor.FullDownloadFallbackUrl);
+                        }
+                        stepLauncherUpdated = stepLauncherOutcome == LauncherUpdateOutcome.Applied;
+                    }
+
                     AppPatchPreparationResult prepared = await DownloadAndPublishAsync(
                         stepDescriptor,
                         step.Manifest.RootElement.GetRawText(),
@@ -291,7 +408,8 @@ internal sealed class AppPatchDownloadService
                     return prepared with
                     {
                         Message =
-                            $"已准备先升级到基线版本 {stepDescriptor.LatestVersion}；"
+                            (stepLauncherUpdated ? "兼容启动器已更新；" : "")
+                            + $"已准备先升级到基线版本 {stepDescriptor.LatestVersion}；"
                             + $"重启安装后，将自动继续升级到最新版本 {update.LatestVersion}"
                     };
                 }
@@ -662,8 +780,8 @@ internal sealed class AppPatchDownloadService
             fullDownloadUrl = ReadString(root, "release_page");
         string fullDownloadFallbackUrl = ReadString(root, "full_download_fallback_page");
         string downloadSource = ReadString(root, "download_source").Trim().ToLowerInvariant();
-        if (downloadSource is not ("gitee" or "github" or "auto"))
-            downloadSource = "gitee";
+        if (downloadSource is not ("gitee" or "github" or "auto" or "region"))
+            downloadSource = "region";
 
         AppPatchPackageInfo package = new("", "", "", -1);
         if (root.TryGetProperty("patch_package", out JsonElement packageElement)
@@ -706,7 +824,7 @@ internal sealed class AppPatchDownloadService
     }
 
     internal static PackageDownloadRoute GetDownloadRoute(AppPatchPackageInfo package)
-        => GetDownloadRoute(package, manifestSourceUrl: null, downloadSource: "gitee");
+        => GetDownloadRoute(package, manifestSourceUrl: null, downloadSource: "region");
 
     /// <param name="manifestSourceUrl">
     /// 这份清单实际是从哪个地址下来的。清单走 gitee.com 时增量包也优先走 Gitee：
@@ -715,7 +833,7 @@ internal sealed class AppPatchDownloadService
     internal static PackageDownloadRoute GetDownloadRoute(
         AppPatchPackageInfo package,
         string? manifestSourceUrl,
-        string? downloadSource = "gitee")
+        string? downloadSource = "region")
     {
         return PackageDownloadRoutePolicy.Resolve(
             package.GithubUrl,

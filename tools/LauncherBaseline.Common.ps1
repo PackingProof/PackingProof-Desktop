@@ -181,6 +181,12 @@ function Assert-LauncherBaselineManifest {
     else {
         "PackingProof"
     }
+    $requiredAppProtocol = if ($null -ne $Manifest.PSObject.Properties["required_app_protocol"]) {
+        [int]$Manifest.required_app_protocol
+    }
+    else {
+        0
+    }
     if (([int]$Manifest.schema_version) -ne $script:LauncherBaselineSchemaVersion -or
         ([int]$Manifest.protocol_version) -ne $script:LauncherUpdateProtocolVersion -or
         [string]::IsNullOrWhiteSpace($version) -or
@@ -190,6 +196,7 @@ function Assert-LauncherBaselineManifest {
         [string]::IsNullOrWhiteSpace([string]$Manifest.update_check_url) -or
         -not (Test-LauncherSha256 ([string]$Manifest.source_fingerprint)) -or
         -not (Test-LauncherSha256 ([string]$Manifest.brand_profile_sha256)) -or
+        $requiredAppProtocol -lt 0 -or
         $null -eq $Manifest.package -or
         [string]::IsNullOrWhiteSpace([string]$package.file) -or
         ([long]$package.size) -le 0 -or

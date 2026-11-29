@@ -1,13 +1,14 @@
 {
   "schema_version": 1,
   "protocol_version": 1,
-  "version": "0.0.109",
-  "tag": "launcher-v0.0.109",
+  "version": "0.0.110",
+  "tag": "launcher-v0.0.110",
   "artifact_prefix": "PackingProof",
-  "release_tag": "v0.0.109",
+  "release_tag": "v0.0.110",
   "runtime": "win-x64",
   "update_check_url": "https://gitee.com/api/v5/repos/PackingProof/PackingProof-Desktop/releases/latest",
-  "source_fingerprint": "a25c5746c3751fc0fc414aa903a9a03edc4c0dc7e90bcf52f9634ff5ba28a4a8",
+  "required_app_protocol": 0,
+  "source_fingerprint": "097e96cb5c13f6781beb9d08af0ddf130353b6a0207112b70b7df23b13561de1",
   "brand_profile_sha256": "393bccd27a4c1ae6390a620971b07ee88355c8d26017e08ccc6db0f014b85d2e",
   "fingerprint_files": [
     "ExpressPackingMonitoring.Launcher/Program.cs",
@@ -32,13 +33,14 @@
     "ExpressPackingMonitoring.UpdateCore/UpdateCheckThrottle.cs",
     "ExpressPackingMonitoring.UpdateCore/UpdateEndpointPolicy.cs",
     "ExpressPackingMonitoring.UpdateCore/UpdateMetadataClient.cs",
+    "ExpressPackingMonitoring.UpdateCore/UpdateRegionPolicy.cs",
     "ExpressPackingMonitoring.UpdateCore/UpdateReleaseSelection.cs"
   ],
   "package": {
-    "file": "PackingProof_LauncherPatch_v0.0.109.zip",
-    "size": 3296039,
-    "sha256": "6b35e2883364696899ef2da0d8ec5c6ca066f74131724a5e27ea3637fd20b84d",
-    "executable_size": 7197184,
-    "executable_sha256": "4d23032885ae019d2bda06d2a769778cde877134834a2e2bb85955376bb40d0f"
+    "file": "PackingProof_LauncherPatch_v0.0.110.zip",
+    "size": 3304699,
+    "sha256": "9dd245491c20e014012d7eb81e5bdbf594e72ea01cd27f593181ea6c177b8458",
+    "executable_size": 7230976,
+    "executable_sha256": "fddb20c38bf476be5854dcc9417b1ed6d05873ca9edb74e94a24ed6dfd72760b"
   }
 }

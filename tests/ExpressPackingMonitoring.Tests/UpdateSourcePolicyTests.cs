@@ -289,6 +289,42 @@ public sealed class UpdateSourcePolicyTests
         Assert.Equal(expectGitee, route.PreferGitee);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void PackageDownloads_ResolveRegionPreferenceFromDetectedCountry(
+        bool regionPrefersGitee,
+        bool expectGitee)
+    {
+        PackageDownloadRoute route = PackageDownloadRoutePolicy.Resolve(
+            "https://github.example/patch.zip",
+            "https://gitee.example/patch.zip",
+            null,
+            null,
+            consecutiveGithubFailures: 0,
+            fallbackThreshold: 3,
+            manifestSourceUrl: "https://github.example/update_v1.2.3.json",
+            preferredSource: "region",
+            regionPrefersGitee: regionPrefersGitee);
+
+        Assert.Equal(expectGitee ? route.GiteeUrl : route.GithubUrl, route.SelectedUrl);
+        Assert.Equal(expectGitee, route.PreferGitee);
+    }
+
+    [Theory]
+    [InlineData("CN", true)]
+    [InlineData("cn", true)]
+    [InlineData("US", false)]
+    [InlineData("JP", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void UpdateRegionPolicy_OnlyMainlandChinaPrefersGitee(
+        string? regionCode,
+        bool expected)
+    {
+        Assert.Equal(expected, UpdateRegionPolicy.IsChinaRegion(regionCode));
+    }
+
     private sealed class MetadataHandler : HttpMessageHandler
     {
         internal List<string> Requests { get; } = [];

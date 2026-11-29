@@ -9,6 +9,16 @@ namespace ExpressPackingMonitoring.UI
     /// </summary>
     public partial class SettingsWindow
     {
+        public bool HasRepository => BrandMetadata.HasRepository;
+
+        private void OpenRepository_Click(object sender, RoutedEventArgs e)
+        {
+            if (!HasRepository)
+                return;
+
+            OpenExternalUrl(BrandMetadata.WebsiteUrl);
+        }
+
         private void OpenPrivacyPolicy_Click(object sender, RoutedEventArgs e)
         {
             OpenExternalUrl(BrandMetadata.PrivacyPolicyUrl);

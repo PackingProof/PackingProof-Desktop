@@ -8,6 +8,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -61,6 +62,9 @@ internal enum LauncherUpdateOutcome
     /// <summary>这次没有替换启动器（不需要、没查到、或者被推迟）。</summary>
     Unchanged,
 
+    /// <summary>启动器包要求先升级主程序；已保留待办，等新主程序启动后再更新启动器。</summary>
+    RequiresNewerApp,
+
     /// <summary>启动器文件已经被换成本次更新包里的那一份（新启动器要等下次启动才写能力状态）。</summary>
     Applied
 }
@@ -78,6 +82,7 @@ internal sealed class LauncherUpdateService
     internal const string PendingDescriptorFileName = "launcher-package.json";
     internal const string CheckStateFileName = "launcher-check-state.json";
     internal const string DownloadFailureStateFileName = "launcher-download-failures.json";
+    internal const string AfterAppUpdateRequestFileName = "launcher-update-after-app-update.requested";
     internal const int GithubDownloadFailureFallbackThreshold = 3;
 
     /// <summary>
@@ -107,7 +112,9 @@ internal sealed class LauncherUpdateService
             return LauncherUpdateOutcome.Unchanged;
         }
 
-        if (!enabled)
+        string updatesDirectory = Path.Combine(AppPaths.CacheDir, "updates");
+        bool updateRequestedAfterAppUpdate = HasAfterAppUpdateRequest(updatesDirectory);
+        if (!enabled && !updateRequestedAfterAppUpdate)
         {
             RuntimeLog.Info("LauncherUpdate", "Automatic update is disabled");
             return LauncherUpdateOutcome.Unchanged;
@@ -121,7 +128,6 @@ internal sealed class LauncherUpdateService
 
         try
         {
-            string updatesDirectory = Path.Combine(AppPaths.CacheDir, "updates");
             string pendingRoot = Path.Combine(updatesDirectory, "launcher-pending");
             string checkStatePath = Path.Combine(updatesDirectory, CheckStateFileName);
             string downloadFailureStatePath = Path.Combine(
@@ -133,10 +139,17 @@ internal sealed class LauncherUpdateService
                     checkStatePath,
                     appVersion,
                     launcherPath,
+                    updatesDirectory,
                     cancellationToken);
-            if (pendingOutcome is not null) return pendingOutcome.Value;
+            if (pendingOutcome is not null)
+            {
+                if (ShouldClearAfterAppUpdateRequest(pendingRoot, pendingOutcome.Value))
+                    ClearAfterAppUpdateRequest(updatesDirectory);
+                return pendingOutcome.Value;
+            }
 
-            if (!force && ShouldSkipSuccessfulCheck(
+            bool forceEffective = force || updateRequestedAfterAppUpdate;
+            if (!forceEffective && ShouldSkipSuccessfulCheck(
                     checkStatePath,
                     appVersion,
                     launcherPath))
@@ -156,65 +169,22 @@ internal sealed class LauncherUpdateService
                     launcherPath,
                     "",
                     "");
+                ClearAfterAppUpdateRequest(updatesDirectory);
                 return LauncherUpdateOutcome.Unchanged;
             }
 
-            if (File.Exists(launcherPath) &&
-                string.Equals(ComputeSha256(launcherPath), package.ExecutableSha256, StringComparison.OrdinalIgnoreCase))
-            {
-                RuntimeLog.Info("LauncherUpdate", $"Launcher is current version={package.Version}");
-                SaveSuccessfulCheck(
-                    checkStatePath,
-                    appVersion,
-                    launcherPath,
-                    package.ExecutableSha256,
-                    package.Version);
-                return LauncherUpdateOutcome.Unchanged;
-            }
-
-            // 反向时序：这个启动器包要求更新的主程序时，先别换——换了它可能不认当前主程序的配置/协议。
-            if (package.RequiredAppProtocol > LauncherProtocol.CurrentAppProtocol)
-            {
-                RuntimeLog.Warn(
-                    "LauncherUpdate",
-                    $"启动器包 {package.Version} 要求主程序能力 {package.RequiredAppProtocol}，"
-                    + $"当前主程序只有 {LauncherProtocol.CurrentAppProtocol}：本次不替换启动器");
-                return LauncherUpdateOutcome.Unchanged;
-            }
-
-            string pendingDirectory = Path.Combine(
-                pendingRoot,
-                NormalizePathSegment(package.Version));
-            Directory.CreateDirectory(pendingDirectory);
-            string packagePath = Path.Combine(pendingDirectory, "launcher.zip");
-            await DownloadAndVerifyAsync(
+            return await ApplyResolvedPackageAsync(
                 package,
-                packagePath,
+                launcherPath,
+                appVersion,
+                pendingRoot,
+                checkStatePath,
                 downloadFailureStatePath,
                 packageManifestUrl,
                 downloadSource,
-                cancellationToken);
-            SavePendingDescriptor(
-                Path.Combine(pendingDirectory, PendingDescriptorFileName),
-                package);
-            LauncherPackageApplyResult result = await TryApplyPackageAsync(
-                package,
-                packagePath,
-                launcherPath,
-                AppPaths.BackupsDir,
-                cancellationToken);
-            if (result == LauncherPackageApplyResult.Deferred)
-                return LauncherUpdateOutcome.Unchanged;
-
-            TryDeleteDirectoryWithinRoot(pendingDirectory, pendingRoot);
-            SaveSuccessfulCheck(
-                checkStatePath,
-                appVersion,
-                launcherPath,
-                package.ExecutableSha256,
-                package.Version);
-            RuntimeLog.Info("LauncherUpdate", $"Launcher updated silently version={package.Version}");
-            return LauncherUpdateOutcome.Applied;
+                updatesDirectory,
+                clearAfterAppUpdateRequest: true,
+                cancellationToken: cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -228,6 +198,187 @@ internal sealed class LauncherUpdateService
     }
 
     /// <summary>
+    /// 从指定版本的应用更新清单里应用当时锁定的启动器包。
+    /// 多版本升级时，最新版启动器可能要求更新的 APP；此时当前旧 APP 需要先应用
+    /// 中间版本清单里的兼容启动器，再继续 APP 补丁链，不能只盯着最新启动器包。
+    /// </summary>
+    public async Task<LauncherUpdateOutcome> ApplyPackageFromManifestAsync(
+        JsonElement manifestRoot,
+        string manifestSourceUrl,
+        CancellationToken cancellationToken)
+    {
+        if (PackagingIdentity.IsPackaged
+            || !TryResolveInstalledLauncher(AppContext.BaseDirectory, out string launcherPath))
+        {
+            return LauncherUpdateOutcome.Unchanged;
+        }
+
+        LauncherPackageInfo? package = ParsePackageInfo(manifestRoot);
+        if (package == null)
+            return LauncherUpdateOutcome.Unchanged;
+
+        string updatesDirectory = Path.Combine(AppPaths.CacheDir, "updates");
+        try
+        {
+            return await ApplyResolvedPackageAsync(
+                package,
+                launcherPath,
+                GetCurrentAppVersion(),
+                Path.Combine(updatesDirectory, "launcher-pending"),
+                Path.Combine(updatesDirectory, CheckStateFileName),
+                Path.Combine(updatesDirectory, DownloadFailureStateFileName),
+                manifestSourceUrl,
+                ReadDownloadSource(manifestRoot),
+                updatesDirectory,
+                clearAfterAppUpdateRequest: false,
+                cancellationToken: cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            RuntimeLog.Warn("LauncherUpdate", $"Launcher manifest package update deferred: {ex}");
+            return LauncherUpdateOutcome.Unchanged;
+        }
+    }
+
+    private async Task<LauncherUpdateOutcome> ApplyResolvedPackageAsync(
+        LauncherPackageInfo package,
+        string launcherPath,
+        string appVersion,
+        string pendingRoot,
+        string checkStatePath,
+        string downloadFailureStatePath,
+        string packageManifestUrl,
+        string downloadSource,
+        string updatesDirectory,
+        bool clearAfterAppUpdateRequest,
+        CancellationToken cancellationToken)
+    {
+        if (File.Exists(launcherPath)
+            && string.Equals(
+                ComputeSha256(launcherPath),
+                package.ExecutableSha256,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            RuntimeLog.Info("LauncherUpdate", $"Launcher is current version={package.Version}");
+            SaveSuccessfulCheck(
+                checkStatePath,
+                appVersion,
+                launcherPath,
+                package.ExecutableSha256,
+                package.Version);
+            if (clearAfterAppUpdateRequest)
+                ClearAfterAppUpdateRequest(updatesDirectory);
+            return LauncherUpdateOutcome.Unchanged;
+        }
+
+        // 反向时序：这个启动器包要求更新的主程序时，先别换——换了它可能不认当前主程序的配置/协议。
+        if (package.RequiredAppProtocol > LauncherProtocol.CurrentAppProtocol)
+        {
+            RuntimeLog.Warn(
+                "LauncherUpdate",
+                $"启动器包 {package.Version} 要求主程序能力 {package.RequiredAppProtocol}，"
+                + $"当前主程序只有 {LauncherProtocol.CurrentAppProtocol}：本次不替换启动器");
+            return LauncherUpdateOutcome.RequiresNewerApp;
+        }
+
+        string pendingDirectory = Path.Combine(
+            pendingRoot,
+            NormalizePathSegment(package.Version));
+        Directory.CreateDirectory(pendingDirectory);
+        string packagePath = Path.Combine(pendingDirectory, "launcher.zip");
+        await DownloadAndVerifyAsync(
+            package,
+            packagePath,
+            downloadFailureStatePath,
+            packageManifestUrl,
+            downloadSource,
+            cancellationToken);
+        SavePendingDescriptor(
+            Path.Combine(pendingDirectory, PendingDescriptorFileName),
+            package);
+        LauncherPackageApplyResult result = await TryApplyPackageAsync(
+            package,
+            packagePath,
+            launcherPath,
+            AppPaths.BackupsDir,
+            cancellationToken);
+        if (result == LauncherPackageApplyResult.Deferred)
+            return LauncherUpdateOutcome.Unchanged;
+
+        TryDeleteDirectoryWithinRoot(pendingDirectory, pendingRoot);
+        SaveSuccessfulCheck(
+            checkStatePath,
+            appVersion,
+            launcherPath,
+            package.ExecutableSha256,
+            package.Version);
+        if (clearAfterAppUpdateRequest)
+            ClearAfterAppUpdateRequest(updatesDirectory);
+        RuntimeLog.Info("LauncherUpdate", $"Launcher updated silently version={package.Version}");
+        return LauncherUpdateOutcome.Applied;
+    }
+
+    internal static bool HasAfterAppUpdateRequest(string updatesDirectory) =>
+        File.Exists(GetAfterAppUpdateRequestPath(updatesDirectory));
+
+    internal static void RequestAfterAppUpdate(string updatesDirectory)
+    {
+        try
+        {
+            Directory.CreateDirectory(updatesDirectory);
+            string path = GetAfterAppUpdateRequestPath(updatesDirectory);
+            string temporaryPath = path + $".{Guid.NewGuid():N}.tmp";
+            File.WriteAllText(
+                temporaryPath,
+                DateTimeOffset.UtcNow.ToString("O"),
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(temporaryPath, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            RuntimeLog.Warn("LauncherUpdate", $"Unable to persist launcher update request: {ex.Message}");
+        }
+    }
+
+    internal static void ClearAfterAppUpdateRequest(string updatesDirectory)
+    {
+        try
+        {
+            string path = GetAfterAppUpdateRequestPath(updatesDirectory);
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            RuntimeLog.Warn("LauncherUpdate", $"Unable to clear launcher update request: {ex.Message}");
+        }
+    }
+
+    internal static bool ShouldClearAfterAppUpdateRequest(
+        string pendingRoot,
+        LauncherUpdateOutcome outcome) =>
+        outcome == LauncherUpdateOutcome.Applied
+        || !HasPendingLauncherPackage(pendingRoot);
+
+    internal static bool HasPendingLauncherPackage(string pendingRoot)
+    {
+        if (!Directory.Exists(pendingRoot))
+            return false;
+        return Directory
+            .EnumerateDirectories(pendingRoot, "*", SearchOption.TopDirectoryOnly)
+            .Any(directory =>
+                File.Exists(Path.Combine(directory, PendingDescriptorFileName))
+                && File.Exists(Path.Combine(directory, "launcher.zip")));
+    }
+
+    private static string GetAfterAppUpdateRequestPath(string updatesDirectory) =>
+        Path.Combine(updatesDirectory, AfterAppUpdateRequestFileName);
+
+    /// <summary>
     /// 装掉上次留下的 pending 启动器包。
     /// 返回 null = 没有可处理的 pending 包（继续走常规检查），否则返回这次有没有换掉启动器。
     /// </summary>
@@ -236,6 +387,7 @@ internal sealed class LauncherUpdateService
         string checkStatePath,
         string appVersion,
         string launcherPath,
+        string updatesDirectory,
         CancellationToken cancellationToken)
     {
         if (!Directory.Exists(pendingRoot))
@@ -287,6 +439,17 @@ internal sealed class LauncherUpdateService
                         package.ExecutableSha256,
                         package.Version);
                     return LauncherUpdateOutcome.Unchanged;
+                }
+
+                if (package.RequiredAppProtocol > LauncherProtocol.CurrentAppProtocol)
+                {
+                    RequestAfterAppUpdate(updatesDirectory);
+                    RuntimeLog.Warn(
+                        "LauncherUpdate",
+                        $"Pending launcher package {package.Version} requires app protocol "
+                        + $"{package.RequiredAppProtocol}, current app has "
+                        + $"{LauncherProtocol.CurrentAppProtocol}: keep pending package");
+                    return LauncherUpdateOutcome.RequiresNewerApp;
                 }
 
                 LauncherUpdateOutcome outcome = LauncherUpdateOutcome.Unchanged;
@@ -540,7 +703,7 @@ internal sealed class LauncherUpdateService
     internal static string ReadDownloadSource(JsonElement manifest)
     {
         string value = ReadString(manifest, "download_source").Trim().ToLowerInvariant();
-        return value is "gitee" or "github" or "auto" ? value : "";
+        return value is "gitee" or "github" or "auto" or "region" ? value : "region";
     }
 
     private static async Task DownloadAndVerifyAsync(
@@ -583,24 +746,36 @@ internal sealed class LauncherUpdateService
                     $"Download launcher package source={(route.PreferFallback ? "gitee" : "github")}, failures={failureState.ConsecutiveGithubDownloadFailures}, version={package.Version}");
                 await DownloadFileAsync(route.SelectedUrl, temporaryPath, cancellationToken);
             }
-            catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
-                                       !route.PreferFallback &&
-                                       !AreSameUrl(route.GithubUrl, route.FallbackUrl))
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                failureState = failureState with
+                string fallbackUrl = ResolveAlternateDownloadUrl(route);
+                if (AreSameUrl(route.SelectedUrl, fallbackUrl))
+                    throw;
+
+                if (!route.PreferFallback)
                 {
-                    ConsecutiveGithubDownloadFailures =
-                        failureState.ConsecutiveGithubDownloadFailures + 1
-                };
-                SaveDownloadFailureState(failureStatePath, failureState);
-                RuntimeLog.Warn(
-                    "LauncherUpdate",
-                    $"GitHub launcher package download failed {failureState.ConsecutiveGithubDownloadFailures}/{GithubDownloadFailureFallbackThreshold}: {ex.Message}");
+                    failureState = failureState with
+                    {
+                        ConsecutiveGithubDownloadFailures =
+                            failureState.ConsecutiveGithubDownloadFailures + 1
+                    };
+                    SaveDownloadFailureState(failureStatePath, failureState);
+                    RuntimeLog.Warn(
+                        "LauncherUpdate",
+                        $"GitHub launcher package download failed {failureState.ConsecutiveGithubDownloadFailures}/{GithubDownloadFailureFallbackThreshold}: {ex.Message}");
+                }
+                else
+                {
+                    RuntimeLog.Warn(
+                        "LauncherUpdate",
+                        $"Gitee launcher package download failed: {ex.Message}");
+                }
+
                 TryDeleteFile(temporaryPath);
                 RuntimeLog.Info(
                     "LauncherUpdate",
-                    "Retry launcher package from Gitee fallback source");
-                await DownloadFileAsync(route.FallbackUrl, temporaryPath, cancellationToken);
+                    "Retry launcher package from the alternate source");
+                await DownloadFileAsync(fallbackUrl, temporaryPath, cancellationToken);
             }
 
             ValidateFile(temporaryPath, package.Size, package.Sha256, "启动器更新包");
@@ -828,7 +1003,7 @@ internal sealed class LauncherUpdateService
         LauncherPackageInfo package,
         int consecutiveGithubFailures,
         string? manifestSourceUrl = null,
-        string? preferredSource = null)
+        string? preferredSource = "region")
     {
         PackageDownloadRoute route = PackageDownloadRoutePolicy.Resolve(
             package.GithubUrl,
@@ -845,6 +1020,9 @@ internal sealed class LauncherUpdateService
             route.SelectedUrl,
             route.PreferGitee);
     }
+
+    internal static string ResolveAlternateDownloadUrl(LauncherDownloadRoute route) =>
+        route.PreferFallback ? route.GithubUrl : route.FallbackUrl;
 
     internal static LauncherDownloadFailureState LoadDownloadFailureState(
         string statePath,

@@ -116,7 +116,7 @@ public sealed class ReleasePackagingPolicyTests
             Path.Combine(repositoryRoot, "src", "ExpressPackingMonitoring", "Services", "BackupCompatibilityPolicy.cs"),
             Encoding.UTF8);
         string settings = File.ReadAllText(
-            Path.Combine(repositoryRoot, "src", "ExpressPackingMonitoring", "UI", "SettingsWindow.xaml.cs"),
+            Path.Combine(repositoryRoot, "src", "ExpressPackingMonitoring", "UI", "SettingsWindow.About.cs"),
             Encoding.UTF8);
 
         Assert.Contains("https://github.com/PackingProof/PackingProof-Desktop", brandProfile, StringComparison.Ordinal);
@@ -1286,6 +1286,9 @@ public sealed class ReleasePackagingPolicyTests
         string publishScript = File.ReadAllText(
             Path.Combine(repositoryRoot, "tools", "Publish-CleanPackage.ps1"),
             Encoding.UTF8);
+        string prepareScript = File.ReadAllText(
+            Path.Combine(repositoryRoot, "tools", "Prepare-Release.ps1"),
+            Encoding.UTF8);
         string runtimeDocument = File.ReadAllText(
             Path.Combine(repositoryRoot, "docs", "development", "RELEASE_AND_RUNTIME.md"),
             Encoding.UTF8);
@@ -1299,12 +1302,24 @@ public sealed class ReleasePackagingPolicyTests
             publishScript,
             StringComparison.Ordinal);
         Assert.Contains(
-            "`download_source` 控制增量包和启动器包默认从哪个平台下载：`github`（出包缺省",
+            "$launcherPackageInfo[\"required_app_protocol\"] = $launcherRequiredAppProtocol",
+            publishScript,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "`download_source` 控制增量包和启动器包默认从哪个平台下载：`github`（显式 GitHub 优先",
             runtimeDocument,
             StringComparison.Ordinal);
         Assert.Contains(
-            "-DownloadSource github|gitee|auto",
+            "-DownloadSource github|gitee|auto|region",
             runtimeDocument,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "[ValidateSet(\"gitee\", \"github\", \"auto\", \"region\")]",
+            publishScript,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "[ValidateSet(\"gitee\", \"github\", \"auto\", \"region\")]",
+            prepareScript,
             StringComparison.Ordinal);
     }
 

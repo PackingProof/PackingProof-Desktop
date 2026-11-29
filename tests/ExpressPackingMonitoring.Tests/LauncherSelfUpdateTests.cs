@@ -43,14 +43,24 @@ public sealed class LauncherSelfUpdateTests
             GiteeUrl = "https://gitee.com/example/launcher-explicit.zip"
         };
 
-        LauncherDownloadRoute initial = LauncherUpdateService.GetDownloadRoute(package, 0);
-        LauncherDownloadRoute secondFailure = LauncherUpdateService.GetDownloadRoute(package, 2);
-        LauncherDownloadRoute threshold = LauncherUpdateService.GetDownloadRoute(package, 3);
+        LauncherDownloadRoute initial = LauncherUpdateService.GetDownloadRoute(
+            package,
+            0,
+            preferredSource: "github");
+        LauncherDownloadRoute secondFailure = LauncherUpdateService.GetDownloadRoute(
+            package,
+            2,
+            preferredSource: "github");
+        LauncherDownloadRoute threshold = LauncherUpdateService.GetDownloadRoute(
+            package,
+            3,
+            preferredSource: "github");
         // 清单是从 gitee.com 的附件下来的：这台机器 Gitee 那条链路是通的，启动器包也直接走 Gitee。
         LauncherDownloadRoute fromGiteeManifest = LauncherUpdateService.GetDownloadRoute(
             package,
             0,
-            "https://gitee.com/PackingProof/PackingProof-Desktop/releases/download/v1.2.3/update_v1.2.3.json");
+            "https://gitee.com/PackingProof/PackingProof-Desktop/releases/download/v1.2.3/update_v1.2.3.json",
+            "auto");
 
         Assert.Equal(package.GithubUrl, initial.SelectedUrl);
         Assert.False(initial.PreferFallback);
@@ -98,13 +108,85 @@ public sealed class LauncherSelfUpdateTests
     [InlineData("github", "github")]
     [InlineData("GITEE", "gitee")]
     [InlineData("auto", "auto")]
-    [InlineData("invalid", "")]
+    [InlineData("region", "region")]
+    [InlineData("invalid", "region")]
     public void LauncherDownload_ReadsValidDownloadSource(string raw, string expected)
     {
         using JsonDocument manifest = JsonDocument.Parse(
             $$"""{"download_source":"{{raw}}"}""");
 
         Assert.Equal(expected, LauncherUpdateService.ReadDownloadSource(manifest.RootElement));
+    }
+
+    [Fact]
+    public void LauncherDownloadAlternateSource_WorksFromGithubAndGitee()
+    {
+        using var fixture = new Fixture();
+        byte[] launcher = Encoding.UTF8.GetBytes("launcher-source");
+        string packagePath = fixture.CreatePackage(launcher);
+        LauncherPackageInfo package = fixture.Describe(packagePath, launcher) with
+        {
+            GithubUrl = "https://github.example/launcher.zip",
+            GiteeUrl = "https://gitee.example/launcher.zip"
+        };
+
+        LauncherDownloadRoute githubFirst = LauncherUpdateService.GetDownloadRoute(
+            package,
+            0,
+            "https://example.test/update.json",
+            "github");
+        LauncherDownloadRoute giteeFirst = LauncherUpdateService.GetDownloadRoute(
+            package,
+            0,
+            "https://example.test/update.json",
+            "gitee");
+
+        Assert.Equal(
+            package.GiteeUrl,
+            LauncherUpdateService.ResolveAlternateDownloadUrl(githubFirst));
+        Assert.Equal(
+            package.GithubUrl,
+            LauncherUpdateService.ResolveAlternateDownloadUrl(giteeFirst));
+    }
+
+    [Fact]
+    public void AfterAppUpdateRequest_CanBePersistedAndCleared()
+    {
+        using var fixture = new Fixture();
+        string updatesDirectory = Path.Combine(fixture.Root, "updates");
+
+        Assert.False(LauncherUpdateService.HasAfterAppUpdateRequest(updatesDirectory));
+        LauncherUpdateService.RequestAfterAppUpdate(updatesDirectory);
+        Assert.True(LauncherUpdateService.HasAfterAppUpdateRequest(updatesDirectory));
+        LauncherUpdateService.ClearAfterAppUpdateRequest(updatesDirectory);
+        Assert.False(LauncherUpdateService.HasAfterAppUpdateRequest(updatesDirectory));
+    }
+
+    [Fact]
+    public void DeferredPendingPackage_DoesNotClearAfterAppUpdateRequest()
+    {
+        using var fixture = new Fixture();
+        string pendingRoot = Path.Combine(fixture.Root, "launcher-pending");
+        string pendingDirectory = Path.Combine(pendingRoot, "1.2.3");
+        Directory.CreateDirectory(pendingDirectory);
+        File.WriteAllText(
+            Path.Combine(pendingDirectory, LauncherUpdateService.PendingDescriptorFileName),
+            "{}");
+        File.WriteAllText(Path.Combine(pendingDirectory, "launcher.zip"), "pending");
+
+        Assert.True(LauncherUpdateService.HasPendingLauncherPackage(pendingRoot));
+        Assert.False(LauncherUpdateService.ShouldClearAfterAppUpdateRequest(
+            pendingRoot,
+            LauncherUpdateOutcome.Unchanged));
+        Assert.True(LauncherUpdateService.ShouldClearAfterAppUpdateRequest(
+            pendingRoot,
+            LauncherUpdateOutcome.Applied));
+
+        Directory.Delete(pendingDirectory, recursive: true);
+        Assert.False(LauncherUpdateService.HasPendingLauncherPackage(pendingRoot));
+        Assert.True(LauncherUpdateService.ShouldClearAfterAppUpdateRequest(
+            pendingRoot,
+            LauncherUpdateOutcome.Unchanged));
     }
 
     [Fact]

@@ -80,6 +80,8 @@ public sealed class LauncherBaselineScriptTests
 
         Assert.Contains("--artifacts-path $buildArtifacts", script, StringComparison.Ordinal);
         Assert.Contains("-o $publishDir", script, StringComparison.Ordinal);
+        Assert.Contains("[int]$RequiredAppProtocol = 0", script, StringComparison.Ordinal);
+        Assert.Contains("required_app_protocol = $RequiredAppProtocol", script, StringComparison.Ordinal);
         Assert.DoesNotContain("BaseIntermediateOutputPath", script, StringComparison.Ordinal);
     }
 

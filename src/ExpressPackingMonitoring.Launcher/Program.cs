@@ -1966,8 +1966,8 @@ internal static class Program
             fullDownloadPage = ReadString(manifestRoot, "release_page");
         string fullDownloadFallbackPage = ReadString(manifestRoot, "full_download_fallback_page");
         string downloadSource = ReadString(manifestRoot, "download_source").Trim().ToLowerInvariant();
-        if (downloadSource is not ("gitee" or "github" or "auto"))
-            downloadSource = "gitee";
+        if (downloadSource is not ("gitee" or "github" or "auto" or "region"))
+            downloadSource = "region";
 
         return new UpdateDescriptor(
             latestVersion,

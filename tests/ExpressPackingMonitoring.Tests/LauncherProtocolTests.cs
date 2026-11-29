@@ -120,7 +120,7 @@ public sealed class LauncherProtocolTests : IDisposable
     }
 
     [Fact]
-    public void ParseDescriptor_DefaultsDownloadSourceToGiteeAndReadsOverride()
+    public void ParseDescriptor_DefaultsDownloadSourceToRegionAndReadsOverride()
     {
         AppPatchDescriptor legacy = AppPatchDownloadService.ParseDescriptor(
             BuildPatchManifest(requiredLauncherProtocol: null),
@@ -132,9 +132,17 @@ public sealed class LauncherProtocolTests : IDisposable
                     "\"patch_supported\": true,\n  \"download_source\": \"github\",",
                     StringComparison.Ordinal),
             "0.0.83");
+        AppPatchDescriptor region = AppPatchDownloadService.ParseDescriptor(
+            BuildPatchManifest(requiredLauncherProtocol: null)
+                .Replace(
+                    "\"patch_supported\": true,",
+                    "\"patch_supported\": true,\n  \"download_source\": \"region\",",
+                    StringComparison.Ordinal),
+            "0.0.83");
 
-        Assert.Equal("gitee", legacy.DownloadSource);
+        Assert.Equal("region", legacy.DownloadSource);
         Assert.Equal("github", github.DownloadSource);
+        Assert.Equal("region", region.DownloadSource);
     }
 
     /// <summary>启动器包声明的"我要多新的主程序"同样要解析出来。</summary>

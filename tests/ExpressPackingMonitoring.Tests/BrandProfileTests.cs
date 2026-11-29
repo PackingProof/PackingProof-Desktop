@@ -42,6 +42,20 @@ public sealed class BrandProfileTests
         Assert.Equal(BrandMetadata.UpdateGithubCheckUrl, UpdateEndpointPolicy.DefaultGithubCheckUrl);
     }
 
+    [Theory]
+    [InlineData("", "https://example.com/repository", false)]
+    [InlineData("owner/repository", "", false)]
+    [InlineData("owner/repository", "https://example.com/repository", true)]
+    public void RepositoryEntryRequiresBothRepositoryIdentityAndUrl(
+        string repositorySlug,
+        string websiteUrl,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            BrandMetadata.HasConfiguredRepository(repositorySlug, websiteUrl));
+    }
+
     [Fact]
     public void SoftwareTemplateDefinesIndependentParallelInstallIdentityAndUpdateChannel()
     {

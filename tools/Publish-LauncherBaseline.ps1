@@ -4,7 +4,9 @@ param(
     [string]$Runtime = "win-x64",
     [string]$UpdateCheckUrl = "",
     [string]$ManifestPath = "",
-    [string]$OutputDir = ""
+    [string]$OutputDir = "",
+    [ValidateRange(0, [int]::MaxValue)]
+    [int]$RequiredAppProtocol = 0
 )
 
 $ErrorActionPreference = "Stop"
@@ -200,6 +202,7 @@ $baseline = [ordered]@{
     release_tag = "v$normalizedVersion"
     runtime = $Runtime
     update_check_url = $UpdateCheckUrl
+    required_app_protocol = $RequiredAppProtocol
     source_fingerprint = $fingerprint
     brand_profile_sha256 = $brand.ContentSha256
     fingerprint_files = @(Get-LauncherFingerprintFiles | ForEach-Object { $_.Replace('\', '/') })
