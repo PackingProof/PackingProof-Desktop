@@ -58,6 +58,52 @@ internal static class BackupRequestAuthentication
         return ComputeHmac(deviceCredential, canonical);
     }
 
+    internal static string CreatePhotoReceiptSignature(
+        string deviceCredential,
+        string hostNodeId,
+        string sourceDeviceId,
+        string sourceSessionId,
+        string fileSha256,
+        long fileSizeBytes,
+        long recordId,
+        long verifiedAtUnixSeconds)
+    {
+        string canonical = string.Join('\n',
+            "packingproof-photo-verified-receipt-v1",
+            NormalizeDeviceId(hostNodeId),
+            NormalizeDeviceId(sourceDeviceId),
+            sourceSessionId.Trim(),
+            fileSha256.Trim().ToLowerInvariant(),
+            fileSizeBytes.ToString(CultureInfo.InvariantCulture),
+            recordId.ToString(CultureInfo.InvariantCulture),
+            verifiedAtUnixSeconds.ToString(CultureInfo.InvariantCulture));
+        return ComputeHmac(deviceCredential, canonical);
+    }
+
+    internal static string CreateTransferReceiptSignature(
+        string deviceCredential,
+        string hostNodeId,
+        string sourceDeviceId,
+        string sourceSessionId,
+        string transferKind,
+        string fileSha256,
+        long fileSizeBytes,
+        long recordId,
+        long verifiedAtUnixSeconds)
+    {
+        string canonical = string.Join('\n',
+            "packingproof-transfer-verified-receipt-v1",
+            NormalizeDeviceId(hostNodeId),
+            NormalizeDeviceId(sourceDeviceId),
+            sourceSessionId.Trim(),
+            transferKind.Trim().ToLowerInvariant(),
+            fileSha256.Trim().ToLowerInvariant(),
+            fileSizeBytes.ToString(CultureInfo.InvariantCulture),
+            recordId.ToString(CultureInfo.InvariantCulture),
+            verifiedAtUnixSeconds.ToString(CultureInfo.InvariantCulture));
+        return ComputeHmac(deviceCredential, canonical);
+    }
+
     internal static bool FixedTimeEquals(string expected, string actual)
     {
         try

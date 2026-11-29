@@ -178,7 +178,7 @@ namespace ExpressPackingMonitoring.Services
         private HttpListener _listener;
         private readonly VideoDatabase _db;
         private readonly PhotoStore _photoStore;
-        private readonly Func<long, Task> _photoDeleteHandler;
+        private readonly TransferFileStore _transferFileStore;
         private readonly Func<long, Task> _photoArchiveRetryAsync;
         private readonly Func<bool> _isRecordingProvider;
         private readonly Func<string> _currentRecordingFileProvider;
@@ -361,12 +361,12 @@ namespace ExpressPackingMonitoring.Services
             Func<IReadOnlyList<string>> validatedEncodersProvider = null,
             EffectiveProductCapabilities effectiveCapabilities = null,
             PhotoStore photoStore = null,
-            Func<long, Task> photoDeleteHandler = null,
-            Func<long, Task> photoArchiveRetryAsync = null)
+            Func<long, Task> photoArchiveRetryAsync = null,
+            TransferFileStore transferFileStore = null)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _photoStore = photoStore;
-            _photoDeleteHandler = photoDeleteHandler;
+            _transferFileStore = transferFileStore;
             _photoArchiveRetryAsync = photoArchiveRetryAsync;
             _mobileAppUpdateRefreshScheduler =
                 new MobileAppUpdateRefreshScheduler(_mobileAppUpdatePolicy);
@@ -435,7 +435,9 @@ namespace ExpressPackingMonitoring.Services
                 GetOrderInfo,
                 mobileBackupArchiveTargetResolver,
                 mobileBackupArchivePendingCallback,
-                recordingRootsResolver: _mobileBackupRecordingRootsResolver);
+                recordingRootsResolver: _mobileBackupRecordingRootsResolver,
+                photoStore: _photoStore,
+                transferFileStore: _transferFileStore);
             _mobileBackupService.ActiveUploadsChanged += hasActive =>
             {
                 try { MobileBackupActivityChanged?.Invoke(hasActive); } catch { }
@@ -1184,6 +1186,9 @@ namespace ExpressPackingMonitoring.Services
                     case "/api/videos":
                         HandleSearchVideos(ctx);
                         break;
+                    case "/api/media" when method == "GET":
+                        HandleSearchMedia(ctx);
+                        break;
                     case "/api/photos" when method == "GET":
                         HandlePhotoSearch(ctx);
                         break;
@@ -1198,10 +1203,6 @@ namespace ExpressPackingMonitoring.Services
                     case var p when method == "POST"
                         && TryParsePhotoPath(p, "/archive/retry", out long photoRetryId):
                         HandleRetryPhotoArchive(ctx, photoRetryId);
-                        break;
-                    case var p when method == "DELETE"
-                        && TryParsePhotoId(p, out long photoDeleteId):
-                        HandleDeletePhoto(ctx, photoDeleteId);
                         break;
                     case "/api/video-sources" when method == "GET":
                         HandleVideoSources(ctx);
@@ -1431,6 +1432,7 @@ namespace ExpressPackingMonitoring.Services
                 return false;
             return path == ""
                 || path.StartsWith("/api/videos", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWith("/api/media", StringComparison.OrdinalIgnoreCase)
                 || path.StartsWith("/api/photos", StringComparison.OrdinalIgnoreCase)
                 || path.StartsWith("/api/video-sources", StringComparison.OrdinalIgnoreCase)
                 || path.StartsWith("/api/storage", StringComparison.OrdinalIgnoreCase)
@@ -2072,133 +2074,6 @@ namespace ExpressPackingMonitoring.Services
             {
                 SendMobileBackupError(ctx, ex);
             }
-        }
-
-        private void HandleCompleteMobileBackupUpload(HttpListenerContext ctx, string uploadId)
-        {
-            try
-            {
-                MobileBackupCompleteRequest request = ReadJsonBody<MobileBackupCompleteRequest>(ctx);
-                if (!_authenticatedDeviceIds.TryGetValue(ctx, out string authenticatedDeviceId))
-                {
-                    SendJson(ctx, 403, new { errorCode = "device_identity_required", error = "设备身份验证失败，请重新连接" });
-                    return;
-                }
-                request.SourceDeviceId = authenticatedDeviceId;
-                // 记录里的来源名写主机分配的昵称，不照抄客户端自报的名字，
-                // 否则同一台设备会在库里攒出好几个名字。
-                request.SourceDeviceName = BackupUploadDeviceRegistration.RegisterAndResolveSourceName(
-                    _mobileOrderReceivers,
-                    _recordingComputerNicknames,
-                    ctx.Request.RemoteEndPoint?.Address,
-                    request.SourceDeviceId,
-                    request.SourceDeviceName,
-                    VideoSourceNameResolver.ReadDeviceKind(ctx.Request.Headers),
-                    VideoSourceNameResolver.ReadDevicePlatform(ctx.Request.Headers));
-                MobileBackupCompleteResult result = _mobileBackupService.Complete(uploadId, request);
-                try
-                {
-                    MobileBackupCompleted?.Invoke(
-                        request.SourceDeviceId?.Trim() ?? "",
-                        request.SourceDeviceName?.Trim() ?? "");
-                }
-                catch { }
-                int authVersion = 0;
-                long verifiedAtUnixSeconds = 0;
-                long fileSizeBytes = 0;
-                string receiptSignature = "";
-                string receiptSessionId = request.Sessions[0].Id;
-                if (_authenticatedDeviceKeys.TryGetValue(ctx, out string deviceCredential))
-                {                    VideoRecord verifiedRecord = _db.GetVideoById(result.RecordId);
-                    fileSizeBytes = verifiedRecord?.FileSizeBytes ?? 0;
-                    string resolvedVerifiedPath = verifiedRecord == null
-                        ? ""
-                        : PlaybackFileResolver.ResolvePlaybackPath(verifiedRecord);
-                    if (fileSizeBytes <= 0 && !string.IsNullOrWhiteSpace(resolvedVerifiedPath))
-                        fileSizeBytes = new FileInfo(resolvedVerifiedPath).Length;
-                    verifiedAtUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                    authVersion = BackupRequestAuthentication.CurrentVersion;
-                    receiptSignature = BackupRequestAuthentication.CreateReceiptSignature(
-                        deviceCredential,
-                        _nodeId,
-                        request.SourceDeviceId,
-                        receiptSessionId,
-                        result.FileSha256,
-                        fileSizeBytes,
-                        result.RecordId,
-                        verifiedAtUnixSeconds);
-                }
-                SendJson(ctx, 200, new
-                {
-                    status = result.Status,
-                    fileSha256 = result.FileSha256,
-                    recordId = result.RecordId,
-                    alreadyCompleted = result.AlreadyCompleted,
-                    authVersion,
-                    hostNodeId = authVersion > 0 ? _nodeId : null,
-                    sourceDeviceId = authVersion > 0 ? request.SourceDeviceId : null,
-                    sourceSessionId = authVersion > 0 ? receiptSessionId : null,
-                    fileSizeBytes,
-                    verifiedAtUnixSeconds,
-                    receiptSignature = authVersion > 0 ? receiptSignature : null,
-                    message = "电脑校验完成，备份成功"
-                });
-                // 收到备份后顺手刷新设备对照表：录像目录按设备号命名，用户靠它把目录对上昵称。
-                RefreshRecordingDeviceIndex();
-            }
-            catch (Exception ex)
-            {
-                SendMobileBackupError(ctx, ex);
-            }
-        }
-
-        private void HandleMobileBackupAttestation(HttpListenerContext ctx, long recordId)
-        {
-            if (!_authenticatedDeviceKeys.TryGetValue(ctx, out string deviceCredential))
-            {
-                SendJson(ctx, 403, new { errorCode = "signed_auth_required", error = "需要重新扫码以启用安全清理" });
-                return;
-            }
-            VideoRecord record = _db.GetVideoById(recordId);
-            string sourceDeviceId = ctx.Request.Headers["X-EPM-Device-Id"]?.Trim() ?? "";
-            string resolvedAttestationPath = record == null
-                ? ""
-                : PlaybackFileResolver.ResolvePlaybackPath(record);
-            if (record == null || record.IsDeleted || string.IsNullOrWhiteSpace(resolvedAttestationPath)
-                || !string.Equals(record.SourceDeviceId, sourceDeviceId, StringComparison.OrdinalIgnoreCase))
-            {
-                SendJson(ctx, 404, new { errorCode = "verified_record_missing", error = "备份主机未找到完整录像" });
-                return;
-            }
-            long fileSizeBytes = new FileInfo(resolvedAttestationPath).Length;
-            if (fileSizeBytes <= 0 || string.IsNullOrWhiteSpace(record.ContentSha256))
-            {
-                SendJson(ctx, 409, new { errorCode = "verified_record_invalid", error = "备份主机录像尚未完成校验" });
-                return;
-            }
-            long verifiedAtUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            string receiptSignature = BackupRequestAuthentication.CreateReceiptSignature(
-                deviceCredential,
-                _nodeId,
-                sourceDeviceId,
-                record.SourceSessionId,
-                record.ContentSha256,
-                fileSizeBytes,
-                record.Id,
-                verifiedAtUnixSeconds);
-            SendJson(ctx, 200, new
-            {
-                status = "verified",
-                fileSha256 = record.ContentSha256,
-                recordId = record.Id,
-                authVersion = BackupRequestAuthentication.CurrentVersion,
-                hostNodeId = _nodeId,
-                sourceDeviceId,
-                sourceSessionId = record.SourceSessionId,
-                fileSizeBytes,
-                verifiedAtUnixSeconds,
-                receiptSignature
-            });
         }
 
         private static void SendMobileBackupError(HttpListenerContext ctx, Exception exception)
@@ -4711,6 +4586,9 @@ namespace ExpressPackingMonitoring.Services
             IReadOnlyDictionary<string, string> currentSourceNames = GetCurrentSourceDeviceNames();
             // 只有"配置里的存储位置现在访问不了"才对外说磁盘不在；文件没了但目录还在的，仍按文件丢失显示
             IReadOnlyList<string> unavailableLocations = GetUnavailableStorageLocations();
+            IReadOnlyDictionary<long, int> photoCounts = _photoStore?.CountByRecordingIds(
+                result.Records.Select(record => record.Id).ToArray())
+                ?? new Dictionary<long, int>();
             var paged = result.Records.Select(r => new
             {
                 r.Id,
@@ -4742,6 +4620,7 @@ namespace ExpressPackingMonitoring.Services
                 startTime = r.StartTime.ToString("yyyy-MM-dd HH:mm:ss"),
                 durationSec = Math.Round(r.DurationSeconds, 0),
                 duration = TimeSpan.FromSeconds(r.DurationSeconds).ToString(@"mm\:ss"),
+                photoCount = photoCounts.GetValueOrDefault(r.Id),
                 status = r.IsDeleted ? "deleted" : (string.IsNullOrWhiteSpace(PlaybackFileResolver.ResolvePlaybackPath(r)) ? "missing" : "available"),
                 statusReason = r.IsDeleted
                     ? (string.IsNullOrWhiteSpace(r.DeleteReason) ? "已清理" : r.DeleteReason)

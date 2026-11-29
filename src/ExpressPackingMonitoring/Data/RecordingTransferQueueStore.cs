@@ -13,6 +13,19 @@ internal static class RecordingTransferStates
     public const string Abandoned = "Abandoned";
 }
 
+internal static class TransferKinds
+{
+    public const string Video = "video";
+    public const string Photo = "photo";
+    public const string File = "file";
+}
+
+internal static class RecordingTransferMediaKinds
+{
+    public const string Video = TransferKinds.Video;
+    public const string Photo = TransferKinds.Photo;
+}
+
 internal static class RecordingTransferFailureKinds
 {
     public const string None = "";
@@ -39,8 +52,11 @@ internal static class RecordingTransferRetryPolicy
 internal sealed class RecordingTransferTask
 {
     public long Id { get; init; }
-    public long LocalVideoRecordId { get; init; }
+    public string TransferKind { get; init; } = TransferKinds.Video;
+    public long LocalRecordId { get; init; }
     public string LocalFilePath { get; init; } = "";
+    public string ContentType { get; init; } = "";
+    public string MetadataJson { get; init; } = "{}";
     public string FileSha256 { get; init; } = "";
     public string SourceSessionId { get; set; } = "";
     public string TargetNodeId { get; init; } = "";
@@ -51,14 +67,33 @@ internal sealed class RecordingTransferTask
     public string LastError { get; init; } = "";
     public string FailureKind { get; init; } = RecordingTransferFailureKinds.None;
     public DateTime? NextAttemptAt { get; init; }
-    public long? RemoteVideoRecordId { get; init; }
+    public long? RemoteRecordId { get; init; }
     public int VerificationVersion { get; init; }
     public string VerificationReceipt { get; init; } = "";
     public int WholeFileRetryCount { get; init; }
     public DateTime? CacheDeletedAt { get; init; }
+    public DateTime ItemCreatedAt { get; init; }
     public DateTime CreatedAt { get; init; }
     public DateTime UpdatedAt { get; init; }
+
+    public string MediaKind => TransferKind;
+    public long LocalVideoRecordId =>
+        TransferKind == TransferKinds.Video ? LocalRecordId : 0;
+    public long LocalPhotoRecordId =>
+        TransferKind == TransferKinds.Photo ? LocalRecordId : 0;
+    public long? RemoteVideoRecordId => RemoteRecordId;
 }
+
+internal sealed record TransferQueueItem(
+    string TransferKind,
+    long LocalRecordId,
+    string LocalFilePath,
+    string ContentType,
+    string SourceSessionId,
+    string TargetNodeId,
+    string TargetAddress,
+    string MetadataJson,
+    DateTime ItemCreatedAt);
 
 internal sealed record RecordingTransferSummary(
     int PendingCount,
@@ -89,6 +124,24 @@ internal sealed record RecordingTransferManagementData(
 
 internal sealed class RecordingTransferQueueStore : IDisposable
 {
+    private const string TaskSelectColumns = @"
+        Id, LocalVideoRecordId, LocalFilePath, FileSha256, SourceSessionId,
+        TargetNodeId, TargetAddress, State, ServerOffset, RetryCount,
+        LastError, FailureKind, NextAttemptAt, RemoteVideoRecordId,
+        VerificationVersion, VerificationReceipt, CacheDeletedAt,
+        WholeFileRetryCount, CreatedAt, UpdatedAt, MediaKind,
+        LocalPhotoRecordId, TransferKind, LocalRecordId, RemoteRecordId,
+        ContentType, MetadataJson, ItemCreatedAt";
+    private const string QualifiedTaskSelectColumns = @"
+        q.Id, q.LocalVideoRecordId, q.LocalFilePath, q.FileSha256,
+        q.SourceSessionId, q.TargetNodeId, q.TargetAddress, q.State,
+        q.ServerOffset, q.RetryCount, q.LastError, q.FailureKind,
+        q.NextAttemptAt, q.RemoteVideoRecordId, q.VerificationVersion,
+        q.VerificationReceipt, q.CacheDeletedAt, q.WholeFileRetryCount,
+        q.CreatedAt, q.UpdatedAt, q.MediaKind, q.LocalPhotoRecordId,
+        q.TransferKind, q.LocalRecordId, q.RemoteRecordId,
+        q.ContentType, q.MetadataJson, q.ItemCreatedAt";
+
     private readonly SqliteConnection _connection;
     private readonly object _lock = new();
 
@@ -124,7 +177,15 @@ internal sealed class RecordingTransferQueueStore : IDisposable
                 WholeFileRetryCount INTEGER NOT NULL DEFAULT 0,
                 CacheDeletedAt TEXT,
                 CreatedAt TEXT NOT NULL,
-                UpdatedAt TEXT NOT NULL
+                UpdatedAt TEXT NOT NULL,
+                MediaKind TEXT NOT NULL DEFAULT 'video',
+                LocalPhotoRecordId INTEGER NOT NULL DEFAULT 0,
+                TransferKind TEXT NOT NULL DEFAULT 'video',
+                LocalRecordId INTEGER NOT NULL DEFAULT 0,
+                RemoteRecordId INTEGER,
+                ContentType TEXT NOT NULL DEFAULT '',
+                MetadataJson TEXT NOT NULL DEFAULT '{}',
+                ItemCreatedAt TEXT
             );");
         EnsureColumn("NextAttemptAt", "TEXT");
         EnsureColumn("CacheDeletedAt", "TEXT");
@@ -132,7 +193,41 @@ internal sealed class RecordingTransferQueueStore : IDisposable
         EnsureColumn("VerificationReceipt", "TEXT DEFAULT ''");
         EnsureColumn("WholeFileRetryCount", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn("FailureKind", "TEXT DEFAULT ''");
-        Execute("CREATE UNIQUE INDEX IF NOT EXISTS IX_RecordingTransferQueue_LocalVideoRecordId ON RecordingTransferQueue(LocalVideoRecordId);");
+        EnsureColumn("MediaKind", "TEXT NOT NULL DEFAULT 'video'");
+        EnsureColumn("LocalPhotoRecordId", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn("TransferKind", "TEXT NOT NULL DEFAULT 'video'");
+        EnsureColumn("LocalRecordId", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn("RemoteRecordId", "INTEGER");
+        EnsureColumn("ContentType", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumn("MetadataJson", "TEXT NOT NULL DEFAULT '{}'");
+        EnsureColumn("ItemCreatedAt", "TEXT");
+        Execute("DROP INDEX IF EXISTS IX_RecordingTransferQueue_LocalVideoRecordId;");
+        Execute(@"
+            UPDATE RecordingTransferQueue
+            SET TransferKind = CASE
+                    WHEN MediaKind IN ('photo', 'video') THEN MediaKind
+                    ELSE 'video'
+                END,
+                LocalRecordId = CASE
+                    WHEN MediaKind = 'photo' THEN LocalPhotoRecordId
+                    WHEN LocalVideoRecordId > 0 THEN LocalVideoRecordId
+                    ELSE ABS(LocalVideoRecordId)
+                END,
+                RemoteRecordId = COALESCE(RemoteRecordId, RemoteVideoRecordId),
+                ContentType = CASE
+                    WHEN ContentType <> '' THEN ContentType
+                    WHEN MediaKind = 'photo' THEN 'image/jpeg'
+                    ELSE 'video/mp4'
+                END,
+                ItemCreatedAt = COALESCE(NULLIF(ItemCreatedAt, ''), CreatedAt)
+            WHERE TransferKind = ''
+               OR TransferKind = 'video' AND MediaKind <> ''
+                  AND TransferKind <> MediaKind
+               OR LocalRecordId = 0
+               OR RemoteRecordId IS NULL AND RemoteVideoRecordId IS NOT NULL
+               OR ContentType = ''
+               OR ItemCreatedAt IS NULL OR ItemCreatedAt = '';");
+        Execute("CREATE UNIQUE INDEX IF NOT EXISTS IX_RecordingTransferQueue_TransferIdentity ON RecordingTransferQueue(TransferKind, LocalRecordId);");
         Execute("CREATE INDEX IF NOT EXISTS IX_RecordingTransferQueue_State_UpdatedAt ON RecordingTransferQueue(State, UpdatedAt);");
         Execute("CREATE INDEX IF NOT EXISTS IX_RecordingTransferQueue_State_CreatedAt ON RecordingTransferQueue(State, CreatedAt);");
         Execute(@"
@@ -151,25 +246,98 @@ internal sealed class RecordingTransferQueueStore : IDisposable
         string sourceSessionId,
         string targetNodeId,
         string targetAddress,
+        DateTime now) =>
+        EnqueueTransfer(
+            new TransferQueueItem(
+                TransferKinds.Video,
+                localVideoRecordId,
+                localFilePath,
+                "video/mp4",
+                sourceSessionId,
+                targetNodeId,
+                targetAddress,
+                "{}",
+                now),
+            now);
+
+    public bool EnqueueTransfer(
+        TransferQueueItem item,
         DateTime now)
     {
+        if (string.IsNullOrWhiteSpace(item.TransferKind)
+            || item.LocalRecordId <= 0
+            || string.IsNullOrWhiteSpace(item.LocalFilePath))
+        {
+            return false;
+        }
         lock (_lock)
         {
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = @"
                 INSERT OR IGNORE INTO RecordingTransferQueue (
-                    LocalVideoRecordId, LocalFilePath, SourceSessionId, TargetNodeId,
+                    LocalVideoRecordId, LocalPhotoRecordId, MediaKind,
+                    TransferKind, LocalRecordId, LocalFilePath, ContentType,
+                    MetadataJson, ItemCreatedAt, SourceSessionId, TargetNodeId,
                     TargetAddress, State, CreatedAt, UpdatedAt)
                 VALUES (
-                    @recordId, @path, @sessionId, @nodeId, @address,
-                    'Pending', @now, @now);";
-            cmd.Parameters.AddWithValue("@recordId", localVideoRecordId);
-            cmd.Parameters.AddWithValue("@path", Path.GetFullPath(localFilePath));
-            cmd.Parameters.AddWithValue("@sessionId", sourceSessionId);
-            cmd.Parameters.AddWithValue("@nodeId", targetNodeId);
-            cmd.Parameters.AddWithValue("@address", targetAddress.Trim().TrimEnd('/'));
+                    @legacyVideoRecordId, @legacyPhotoRecordId, @kind,
+                    @kind, @localRecordId, @path, @contentType,
+                    @metadataJson, @itemCreatedAt, @sessionId, @nodeId,
+                    @address, 'Pending', @now, @now);";
+            cmd.Parameters.AddWithValue(
+                "@legacyVideoRecordId",
+                item.TransferKind == TransferKinds.Video
+                    ? item.LocalRecordId
+                    : 0);
+            cmd.Parameters.AddWithValue(
+                "@legacyPhotoRecordId",
+                item.TransferKind == TransferKinds.Photo
+                    ? item.LocalRecordId
+                    : 0);
+            cmd.Parameters.AddWithValue("@kind", item.TransferKind.Trim());
+            cmd.Parameters.AddWithValue("@localRecordId", item.LocalRecordId);
+            cmd.Parameters.AddWithValue("@path", Path.GetFullPath(item.LocalFilePath));
+            cmd.Parameters.AddWithValue(
+                "@contentType",
+                item.ContentType?.Trim().ToLowerInvariant() ?? "");
+            cmd.Parameters.AddWithValue(
+                "@metadataJson",
+                string.IsNullOrWhiteSpace(item.MetadataJson)
+                    ? "{}"
+                    : item.MetadataJson);
+            cmd.Parameters.AddWithValue(
+                "@itemCreatedAt",
+                Format(item.ItemCreatedAt == default
+                    ? now
+                    : item.ItemCreatedAt));
+            cmd.Parameters.AddWithValue("@sessionId", item.SourceSessionId);
+            cmd.Parameters.AddWithValue("@nodeId", item.TargetNodeId);
+            cmd.Parameters.AddWithValue(
+                "@address",
+                item.TargetAddress.Trim().TrimEnd('/'));
             cmd.Parameters.AddWithValue("@now", Format(now));
             return cmd.ExecuteNonQuery() > 0;
+        }
+    }
+
+    public void RemovePhotoTask(long localPhotoRecordId)
+        => RemoveTransfer(TransferKinds.Photo, localPhotoRecordId);
+
+    public void RemoveTransfer(string transferKind, long localRecordId)
+    {
+        if (localRecordId <= 0
+            || string.IsNullOrWhiteSpace(transferKind))
+            return;
+        lock (_lock)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = @"
+                DELETE FROM RecordingTransferQueue
+                WHERE TransferKind = @kind
+                  AND LocalRecordId = @recordId;";
+            cmd.Parameters.AddWithValue("@kind", transferKind.Trim());
+            cmd.Parameters.AddWithValue("@recordId", localRecordId);
+            cmd.ExecuteNonQuery();
         }
     }
 
@@ -196,12 +364,8 @@ internal sealed class RecordingTransferQueueStore : IDisposable
         lock (_lock)
         {
             using var cmd = _connection.CreateCommand();
-            cmd.CommandText = @"
-                SELECT Id, LocalVideoRecordId, LocalFilePath, FileSha256, SourceSessionId,
-                       TargetNodeId, TargetAddress, State, ServerOffset, RetryCount,
-                       LastError, FailureKind, NextAttemptAt, RemoteVideoRecordId, VerificationVersion,
-                       VerificationReceipt, CacheDeletedAt, WholeFileRetryCount,
-                       CreatedAt, UpdatedAt
+            cmd.CommandText = $@"
+                SELECT {TaskSelectColumns}
                 FROM RecordingTransferQueue
                 WHERE State IN ('Pending', 'Failed')
                   AND (NextAttemptAt IS NULL OR NextAttemptAt = '' OR NextAttemptAt <= @now)
@@ -222,12 +386,8 @@ internal sealed class RecordingTransferQueueStore : IDisposable
         lock (_lock)
         {
             using var cmd = _connection.CreateCommand();
-            cmd.CommandText = @"
-                SELECT Id, LocalVideoRecordId, LocalFilePath, FileSha256, SourceSessionId,
-                       TargetNodeId, TargetAddress, State, ServerOffset, RetryCount,
-                       LastError, FailureKind, NextAttemptAt, RemoteVideoRecordId, VerificationVersion,
-                       VerificationReceipt, CacheDeletedAt, WholeFileRetryCount,
-                       CreatedAt, UpdatedAt
+            cmd.CommandText = $@"
+                SELECT {TaskSelectColumns}
                 FROM RecordingTransferQueue
                 WHERE State IN ('Pending', 'Failed')
                 ORDER BY CreatedAt ASC, Id ASC
@@ -344,7 +504,7 @@ internal sealed class RecordingTransferQueueStore : IDisposable
         string verificationReceipt,
         DateTime now) =>
         Update(id,
-            "State = 'Uploaded', RemoteVideoRecordId = @remoteId, VerificationVersion = @version, VerificationReceipt = @receipt, WholeFileRetryCount = 0, LastError = '', FailureKind = '', NextAttemptAt = NULL, UpdatedAt = @now",
+            "State = 'Uploaded', RemoteRecordId = @remoteId, RemoteVideoRecordId = @remoteId, VerificationVersion = @version, VerificationReceipt = @receipt, WholeFileRetryCount = 0, LastError = '', FailureKind = '', NextAttemptAt = NULL, UpdatedAt = @now",
             ("@remoteId", remoteRecordId), ("@version", verificationVersion),
             ("@receipt", verificationReceipt ?? ""), ("@now", Format(now)));
 
@@ -369,19 +529,43 @@ internal sealed class RecordingTransferQueueStore : IDisposable
         Update(id, "CacheDeletedAt = @now, UpdatedAt = @now", ("@now", Format(now)));
 
     public IReadOnlyList<RecordingTransferTask> GetUploadedWithLocalCache()
+        => GetUploadedWithLocalCache(TransferKinds.Video);
+
+    public IReadOnlyList<RecordingTransferTask> GetUploadedWithLocalCache(
+        string transferKind)
     {
         lock (_lock)
         {
             using var cmd = _connection.CreateCommand();
-            cmd.CommandText = @"
-                SELECT Id, LocalVideoRecordId, LocalFilePath, FileSha256, SourceSessionId,
-                       TargetNodeId, TargetAddress, State, ServerOffset, RetryCount,
-                       LastError, FailureKind, NextAttemptAt, RemoteVideoRecordId, VerificationVersion,
-                       VerificationReceipt, CacheDeletedAt, WholeFileRetryCount,
-                       CreatedAt, UpdatedAt
+            cmd.CommandText = $@"
+                SELECT {TaskSelectColumns}
                 FROM RecordingTransferQueue
-                WHERE State = 'Uploaded' AND CacheDeletedAt IS NULL
+                WHERE TransferKind = @kind
+                  AND State = 'Uploaded' AND CacheDeletedAt IS NULL
                 ORDER BY CreatedAt ASC, Id ASC;";
+            cmd.Parameters.AddWithValue("@kind", transferKind);
+            using var reader = cmd.ExecuteReader();
+            var result = new List<RecordingTransferTask>();
+            while (reader.Read())
+                result.Add(Read(reader));
+            return result;
+        }
+    }
+
+    public IReadOnlyList<RecordingTransferTask> GetVerifiedWithLocalCache()
+    {
+        lock (_lock)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = $@"
+                SELECT {TaskSelectColumns}
+                FROM RecordingTransferQueue
+                WHERE State = 'Uploaded'
+                  AND CacheDeletedAt IS NULL
+                  AND RemoteRecordId IS NOT NULL
+                  AND RemoteRecordId > 0
+                  AND VerificationReceipt <> ''
+                ORDER BY ItemCreatedAt ASC, CreatedAt ASC, Id ASC;";
             using var reader = cmd.ExecuteReader();
             var result = new List<RecordingTransferTask>();
             while (reader.Read())
@@ -416,6 +600,7 @@ internal sealed class RecordingTransferQueueStore : IDisposable
                     JOIN VideoRecords v ON v.Id = q.LocalVideoRecordId
                     JOIN LocalVideoFileInventory i ON i.FilePath = v.FilePath
                     WHERE q.State = 'Uploaded'
+                      AND q.MediaKind = 'video'
                       AND q.CacheDeletedAt IS NULL
                       AND q.RemoteVideoRecordId IS NOT NULL
                       AND q.RemoteVideoRecordId > 0
@@ -482,12 +667,7 @@ internal sealed class RecordingTransferQueueStore : IDisposable
                 cmd.Parameters.AddWithValue(parameterName, candidatePaths[index]);
             }
             cmd.CommandText = $@"
-                SELECT q.Id, q.LocalVideoRecordId, q.LocalFilePath, q.FileSha256,
-                       q.SourceSessionId, q.TargetNodeId, q.TargetAddress, q.State,
-                       q.ServerOffset, q.RetryCount, q.LastError, q.FailureKind, q.NextAttemptAt,
-                       q.RemoteVideoRecordId, q.VerificationVersion,
-                       q.VerificationReceipt, q.CacheDeletedAt, q.WholeFileRetryCount,
-                       q.CreatedAt, q.UpdatedAt, v.FilePath
+                SELECT {QualifiedTaskSelectColumns}, v.FilePath
                 FROM RecordingTransferQueue q
                 JOIN VideoRecords v ON v.Id = q.LocalVideoRecordId
                 WHERE v.IsDeleted = 0
@@ -501,7 +681,7 @@ internal sealed class RecordingTransferQueueStore : IDisposable
                 StringComparer.OrdinalIgnoreCase);
             while (tasksReader.Read())
             {
-                string path = tasksReader.GetString(20);
+                string path = tasksReader.GetString(28);
                 if (!tasksByPath.TryGetValue(path, out List<RecordingTransferTask>? tasks))
                 {
                     tasks = [];
@@ -679,7 +859,7 @@ internal sealed class RecordingTransferQueueStore : IDisposable
 
             RecordingTransferManagementTaskRow? current = ReadManagementRows(
                     @"
-                    SELECT q.Id, q.LocalVideoRecordId,
+                    SELECT q.Id, q.LocalRecordId, q.LocalFilePath,
                            COALESCE(NULLIF(TRIM(v.OrderId), ''), ''),
                            COALESCE(v.FileSizeBytes, 0),
                            q.ServerOffset, q.LastError
@@ -693,7 +873,7 @@ internal sealed class RecordingTransferQueueStore : IDisposable
 
             RecordingTransferManagementTaskRow? pausedUpload = ReadManagementRows(
                     @"
-                    SELECT q.Id, q.LocalVideoRecordId,
+                    SELECT q.Id, q.LocalRecordId, q.LocalFilePath,
                            COALESCE(NULLIF(TRIM(v.OrderId), ''), ''),
                            COALESCE(v.FileSizeBytes, 0),
                            q.ServerOffset, q.LastError
@@ -709,7 +889,7 @@ internal sealed class RecordingTransferQueueStore : IDisposable
 
             RecordingTransferManagementTaskRow? nextPending = ReadManagementRows(
                     @"
-                    SELECT q.Id, q.LocalVideoRecordId,
+                    SELECT q.Id, q.LocalRecordId, q.LocalFilePath,
                            COALESCE(NULLIF(TRIM(v.OrderId), ''), ''),
                            COALESCE(v.FileSizeBytes, 0),
                            q.ServerOffset, q.LastError
@@ -725,7 +905,7 @@ internal sealed class RecordingTransferQueueStore : IDisposable
                 ? []
                 : ReadManagementRows(
                     @"
-                    SELECT q.Id, q.LocalVideoRecordId,
+                    SELECT q.Id, q.LocalRecordId, q.LocalFilePath,
                            COALESCE(NULLIF(TRIM(v.OrderId), ''), ''),
                            COALESCE(v.FileSizeBytes, 0),
                            q.ServerOffset, q.LastError
@@ -766,15 +946,25 @@ internal sealed class RecordingTransferQueueStore : IDisposable
         while (reader.Read())
         {
             long localRecordId = reader.GetInt64(1);
-            string identifier = reader.IsDBNull(2) ? "" : reader.GetString(2).Trim();
+            string localPath = reader.IsDBNull(2) ? "" : reader.GetString(2).Trim();
+            string identifier = reader.IsDBNull(3) ? "" : reader.GetString(3).Trim();
+            if (identifier.Length == 0)
+                identifier = Path.GetFileName(localPath);
             if (identifier.Length == 0)
                 identifier = $"#{localRecordId}";
+            long fileSizeBytes = Math.Max(0, reader.IsDBNull(4) ? 0 : reader.GetInt64(4));
+            if (fileSizeBytes == 0 && File.Exists(localPath))
+            {
+                try { fileSizeBytes = new FileInfo(localPath).Length; }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
             rows.Add(new RecordingTransferManagementTaskRow(
                 reader.GetInt64(0),
                 identifier,
-                Math.Max(0, reader.IsDBNull(3) ? 0 : reader.GetInt64(3)),
-                Math.Max(0, reader.IsDBNull(4) ? 0 : reader.GetInt64(4)),
-                reader.IsDBNull(5) ? "" : reader.GetString(5)));
+                fileSizeBytes,
+                Math.Max(0, reader.IsDBNull(5) ? 0 : reader.GetInt64(5)),
+                reader.IsDBNull(6) ? "" : reader.GetString(6)));
         }
         return rows;
     }
@@ -857,8 +1047,19 @@ internal sealed class RecordingTransferQueueStore : IDisposable
     private static RecordingTransferTask Read(SqliteDataReader reader) => new()
     {
         Id = reader.GetInt64(0),
-        LocalVideoRecordId = reader.GetInt64(1),
+        TransferKind = reader.IsDBNull(22)
+            ? TransferKinds.Video
+            : reader.GetString(22),
+        LocalRecordId = reader.IsDBNull(23)
+            ? Math.Abs(reader.GetInt64(1))
+            : reader.GetInt64(23),
         LocalFilePath = reader.GetString(2),
+        ContentType = reader.IsDBNull(25)
+            ? ""
+            : reader.GetString(25),
+        MetadataJson = reader.IsDBNull(26)
+            ? "{}"
+            : reader.GetString(26),
         FileSha256 = reader.IsDBNull(3) ? "" : reader.GetString(3),
         SourceSessionId = reader.GetString(4),
         TargetNodeId = reader.GetString(5),
@@ -869,13 +1070,19 @@ internal sealed class RecordingTransferQueueStore : IDisposable
         LastError = reader.IsDBNull(10) ? "" : reader.GetString(10),
         FailureKind = reader.IsDBNull(11) ? RecordingTransferFailureKinds.None : reader.GetString(11),
         NextAttemptAt = ParseNullable(reader, 12),
-        RemoteVideoRecordId = reader.IsDBNull(13) ? null : reader.GetInt64(13),
+        RemoteRecordId = reader.IsDBNull(24)
+            ? reader.IsDBNull(13) ? null : reader.GetInt64(13)
+            : reader.GetInt64(24),
         VerificationVersion = reader.IsDBNull(14) ? 0 : reader.GetInt32(14),
         VerificationReceipt = reader.IsDBNull(15) ? "" : reader.GetString(15),
         CacheDeletedAt = ParseNullable(reader, 16),
         WholeFileRetryCount = reader.IsDBNull(17) ? 0 : reader.GetInt32(17),
         CreatedAt = DateTime.Parse(reader.GetString(18)),
-        UpdatedAt = DateTime.Parse(reader.GetString(19))
+        UpdatedAt = DateTime.Parse(reader.GetString(19)),
+        ItemCreatedAt = reader.IsDBNull(27)
+            || string.IsNullOrWhiteSpace(reader.GetString(27))
+                ? DateTime.Parse(reader.GetString(18))
+                : DateTime.Parse(reader.GetString(27))
     };
 
     private static DateTime? ParseNullable(SqliteDataReader reader, int ordinal) =>

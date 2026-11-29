@@ -66,6 +66,12 @@ namespace ExpressPackingMonitoring.ViewModels
                             group.Name,
                             "media-library",
                             StringComparison.Ordinal));
+                bool providesPhotoLibrary =
+                    effectiveCapabilities.WebHost.EnabledGroups.Any(group =>
+                        string.Equals(
+                            group.Name,
+                            "photos",
+                            StringComparison.Ordinal));
                 bool orderReceiverOnly = !providesWebPlayback;
                 Interlocked.Increment(ref _workstationAddressRefreshVersion);
                 WebServer previousServer = _webServer;
@@ -135,7 +141,12 @@ namespace ExpressPackingMonitoring.ViewModels
                                 allowDefaultFallback: false);
                             return plan.RequiresNetworkArchive ? plan.ArchiveTarget : null;
                         },
-                        mobileBackupArchivePendingCallback: () => _archiveService?.Wake(),
+                        mobileBackupArchivePendingCallback: () =>
+                        {
+                            _archiveService?.Wake();
+                            if (providesPhotoLibrary)
+                                PhotoCaptureService.QueuePendingArchiveScan();
+                        },
                         nodeId: Config.NodeId,
                         nodeName: Config.NodeName,
                         deploymentPreset: Config.DeploymentPreset,
@@ -144,15 +155,14 @@ namespace ExpressPackingMonitoring.ViewModels
                         backupDeviceEnrollmentApprover: ApproveBackupDeviceEnrollment,
                         validatedEncodersProvider: () => Config.ValidatedEncodersCache,
                         effectiveCapabilities: effectiveCapabilities,
-                        photoStore: effectiveCapabilities.Features.PhotoCapture
+                        photoStore: providesPhotoLibrary
                             ? PhotoStore
                             : null,
-                        photoDeleteHandler: effectiveCapabilities.Features.PhotoCapture
-                            ? DeletePhotoAsync
-                            : null,
-                        photoArchiveRetryAsync: effectiveCapabilities.Features.PhotoCapture
+                        photoArchiveRetryAsync: providesPhotoLibrary
+                            && effectiveCapabilities.Features.PhotoCapture
                             ? RetryPhotoArchiveAsync
-                            : null)
+                            : null,
+                        transferFileStore: new TransferFileStore(_dbFilePath))
                     {
                         EnableOrderInfoLog = enableOrderInfoLog
                     };

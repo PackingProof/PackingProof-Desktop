@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using ExpressPackingMonitoring.Data;
+using ExpressPackingMonitoring.Localization;
 
 namespace ExpressPackingMonitoring.Services;
 
@@ -114,7 +115,24 @@ internal static class RecordingTransferFailurePolicy
             }
             if (string.Equals(host.ErrorCode, "session_conflict", StringComparison.OrdinalIgnoreCase))
             {
-                return "备份主机上已存在同编号的其它录像，已停止自动重试；请先在备份主机删除那条旧记录，再手动重试";
+                return AppLanguage.Get(
+                    "备份主机上已存在同编号的其它录像，已停止自动重试；请先在备份主机删除那条旧记录，再手动重试");
+            }
+            if (string.Equals(
+                    host.ErrorCode,
+                    "recording_session_unavailable",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return AppLanguage.Get(
+                    "所属录像尚未上传或已在备份主机删除，已停止照片自动重试");
+            }
+            if (string.Equals(
+                    host.ErrorCode,
+                    "photo_deleted",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return AppLanguage.Get(
+                    "照片已在备份主机删除，已停止自动重试；请重新拍摄或手动处理本地照片");
             }
             if (IsRetryableHostErrorCode(host.ErrorCode)
                 || (!IsDeterministicHostErrorCode(host.ErrorCode)
@@ -134,7 +152,8 @@ internal static class RecordingTransferFailurePolicy
         }
 
         if (exception is FileNotFoundException)
-            return "本地缓存录像不存在，已停止自动重试；请检查录像文件或手动重试";
+            return AppLanguage.Get(
+                "本地缓存录像不存在，已停止自动重试；请检查录像文件或手动重试");
 
         if (exception is InvalidOperationException
             or InvalidDataException
@@ -188,6 +207,8 @@ internal static class RecordingTransferFailurePolicy
 
     private static bool IsDeterministicHostErrorCode(string errorCode) =>
         errorCode is "session_conflict"
+            or "recording_session_unavailable"
+            or "photo_deleted"
             or "backup_client_upgrade_required"
             or "device_identity_required"
             or "signed_auth_required"

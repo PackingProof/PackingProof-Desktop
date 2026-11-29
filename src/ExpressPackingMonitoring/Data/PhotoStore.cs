@@ -120,6 +120,157 @@ public sealed class PhotoStore
         return reader.Read() ? Read(reader) : null;
     }
 
+    public PhotoRecord? GetByRecordingId(
+        long recordingRecordId,
+        bool includeDeleted = false)
+    {
+        if (recordingRecordId <= 0)
+            return [];
+        EnsureInitialized();
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = includeDeleted
+            ? """
+              SELECT * FROM PhotoRecords
+              WHERE RecordingRecordId = $recordingId
+              ORDER BY CreatedAt, Id;
+              """
+            : """
+              SELECT * FROM PhotoRecords
+              WHERE RecordingRecordId = $recordingId AND IsDeleted = 0
+              ORDER BY CreatedAt, Id;
+              """;
+        command.Parameters.AddWithValue("$recordingId", recordingRecordId);
+        var result = new List<PhotoRecord>();
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+            result.Add(Read(reader));
+        return result;
+    }
+
+    public IReadOnlyDictionary<long, int> CountByRecordingIds(
+        IReadOnlyCollection<long> recordingRecordIds)
+    {
+        var ids = (recordingRecordIds ?? [])
+            .Where(id => id > 0)
+            .Distinct()
+            .ToArray();
+        if (ids.Length == 0)
+            return new Dictionary<long, int>();
+        EnsureInitialized();
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = connection.CreateCommand();
+        var placeholders = new List<string>(ids.Length);
+        for (int index = 0; index < ids.Length; index++)
+        {
+            string name = $"$recordingId{index}";
+            placeholders.Add(name);
+            command.Parameters.AddWithValue(name, ids[index]);
+        }
+        command.CommandText = $"""
+            SELECT RecordingRecordId, COUNT(1)
+            FROM PhotoRecords
+            WHERE IsDeleted = 0
+              AND RecordingRecordId IN ({string.Join(", ", placeholders)})
+            GROUP BY RecordingRecordId;
+            """;
+        var result = new Dictionary<long, int>();
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            result[reader.GetInt64(0)] = reader.GetInt32(1);
+        }
+        return result;
+    }
+
+    public IReadOnlyList<PhotoRecord> QueryPendingTransferBatch(
+        long afterId = 0,
+        int limit = 200,
+        long recordingRecordId = 0)
+    {
+        EnsureInitialized();
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT p.*
+            FROM PhotoRecords p
+            WHERE p.IsDeleted = 0
+              AND p.Id > $afterId
+              AND ($recordingRecordId = 0
+                   OR p.RecordingRecordId = $recordingRecordId)
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM RecordingTransferQueue q
+                  WHERE q.TransferKind = 'photo'
+                    AND q.LocalRecordId = p.Id
+              )
+              AND (
+                  p.RecordingRecordId = 0
+                  OR EXISTS (
+                      SELECT 1
+                      FROM VideoRecords v
+                      WHERE v.Id = p.RecordingRecordId
+                        AND v.IsDeleted = 0
+                        AND (
+                            v.StorageState = 'Uploaded'
+                            OR (
+                                v.StorageState = 'Remote'
+                                AND v.RemoteVideoRecordId IS NOT NULL
+                                AND v.RemoteVideoRecordId > 0
+                            )
+                        )
+                  )
+              )
+            ORDER BY p.CreatedAt, p.Id
+            LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 500));
+        command.Parameters.AddWithValue("$afterId", Math.Max(0, afterId));
+        command.Parameters.AddWithValue(
+            "$recordingRecordId",
+            Math.Max(0, recordingRecordId));
+        var result = new List<PhotoRecord>();
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+            result.Add(Read(reader));
+        return result;
+    }
+
+    public IReadOnlyList<string> QueryActiveFilePaths()
+    {
+        EnsureInitialized();
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT FilePath
+            FROM PhotoRecords
+            WHERE IsDeleted = 0;
+            """;
+        var result = new List<string>();
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+            result.Add(reader.GetString(0));
+        return result;
+    }
+
+    public bool IsFilePathReferenced(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+            return false;
+        filePath = Path.GetFullPath(filePath);
+        EnsureInitialized();
+        using SqliteConnection connection = Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1
+            FROM PhotoRecords
+            WHERE FilePath = $filePath COLLATE NOCASE
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$filePath", filePath);
+        return command.ExecuteScalar() != null;
+    }
+
     public PhotoQueryPage QueryPage(
         string keyword,
         int offset,

@@ -303,9 +303,15 @@ internal sealed class HostUploadStorageAdmissionController
                     ? normalizedPhysicalDisk
                     : volumeProbePath);
             RemoveExpiredWaiters(volume, DateTimeOffset.UtcNow);
+            int reservedUploads = _reservations.Values.Count(item =>
+                string.Equals(
+                    item.PhysicalDiskKey,
+                    normalizedPhysicalDisk,
+                    StringComparison.OrdinalIgnoreCase));
             return new HostUploadStorageWriteLoad(
                 volume.ActiveUploads.Count,
                 volume.WaitingDevices.Count,
+                reservedUploads,
                 volume.WriteConcurrency.CurrentLimit);
         }
     }
@@ -467,8 +473,10 @@ internal sealed class HostUploadStorageAdmissionController
 
 internal sealed class HostUploadStorageBusyException : Exception
 {
-    public HostUploadStorageBusyException(int retryAfterSeconds = 1)
-        : base("主机写入槽位繁忙，请稍后自动继续")
+    public HostUploadStorageBusyException(
+        int retryAfterSeconds = 1,
+        string message = "主机写入槽位繁忙，请稍后自动继续")
+        : base(message)
     {
         RetryAfterSeconds = Math.Clamp(retryAfterSeconds, 1, 300);
     }
@@ -485,6 +493,7 @@ internal sealed record HostUploadStorageAvailability(
 internal readonly record struct HostUploadStorageWriteLoad(
     int ActiveWrites,
     int WaitingWriters,
+    int ReservedUploads,
     int ConcurrencyLimit);
 
 internal sealed class HostUploadWriteLease : IDisposable

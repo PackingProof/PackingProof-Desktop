@@ -6,12 +6,631 @@ using ExpressPackingMonitoring.Config;
 using ExpressPackingMonitoring.Data;
 using ExpressPackingMonitoring.Services;
 using ExpressPackingMonitoring.ViewModels;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace ExpressPackingMonitoring.Tests;
 
 public sealed class RecordingTransferTests
 {
+    [Fact]
+    public void GenericTransferDoesNotWriteNegativeLegacyVideoId()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string databasePath = Path.Combine(directory, "videos.db");
+            string photoPath = Path.Combine(directory, "photo.jpg");
+            File.WriteAllBytes(photoPath, [0xFF, 0xD8, 0xFF, 0xD9]);
+            using var store = new RecordingTransferQueueStore(databasePath);
+
+            Assert.True(store.EnqueueTransfer(
+                new TransferQueueItem(
+                    TransferKinds.Photo,
+                    42,
+                    photoPath,
+                    "image/jpeg",
+                    "photo-session",
+                    "target-node",
+                    "https://127.0.0.1:5280",
+                    "{}",
+                    DateTime.Now),
+                DateTime.UtcNow));
+
+            using var connection = new SqliteConnection(
+                $"Data Source={databasePath}");
+            connection.Open();
+            using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT LocalVideoRecordId, LocalPhotoRecordId, LocalRecordId
+                FROM RecordingTransferQueue
+                LIMIT 1;
+                """;
+            using SqliteDataReader reader = command.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal(0, reader.GetInt64(0));
+            Assert.Equal(42, reader.GetInt64(1));
+            Assert.Equal(42, reader.GetInt64(2));
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public void LegacyVideoQueueMigratesToGenericTransferIdentity()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string databasePath = Path.Combine(directory, "videos.db");
+            string filePath = Path.Combine(directory, "legacy.mp4");
+            File.WriteAllBytes(filePath, [1, 2, 3]);
+            using (var connection = new SqliteConnection(
+                       $"Data Source={databasePath}"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE RecordingTransferQueue (
+                        Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        LocalVideoRecordId INTEGER NOT NULL,
+                        LocalFilePath TEXT NOT NULL,
+                        FileSha256 TEXT DEFAULT '',
+                        SourceSessionId TEXT NOT NULL,
+                        TargetNodeId TEXT NOT NULL,
+                        TargetAddress TEXT NOT NULL,
+                        State TEXT NOT NULL DEFAULT 'Pending',
+                        ServerOffset INTEGER NOT NULL DEFAULT 0,
+                        RetryCount INTEGER NOT NULL DEFAULT 0,
+                        LastError TEXT DEFAULT '',
+                        NextAttemptAt TEXT,
+                        RemoteVideoRecordId INTEGER,
+                        CacheDeletedAt TEXT,
+                        CreatedAt TEXT NOT NULL,
+                        UpdatedAt TEXT NOT NULL
+                    );
+                    INSERT INTO RecordingTransferQueue (
+                        LocalVideoRecordId, LocalFilePath, SourceSessionId,
+                        TargetNodeId, TargetAddress, State, CreatedAt, UpdatedAt)
+                    VALUES (
+                        7, $path, 'legacy-session', 'target-1',
+                        'http://target-1', 'Pending',
+                        '2026-11-01 00:00:00', '2026-11-01 00:00:00');
+                    """;
+                command.Parameters.AddWithValue("$path", filePath);
+                command.ExecuteNonQuery();
+            }
+
+            using var queue = new RecordingTransferQueueStore(
+                databasePath);
+            RecordingTransferTask task = Assert.Single(
+                queue.GetReady(DateTime.UtcNow));
+            Assert.Equal(TransferKinds.Video, task.TransferKind);
+            Assert.Equal(7, task.LocalRecordId);
+            Assert.Equal("video/mp4", task.ContentType);
+            Assert.Equal(
+                new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc),
+                task.ItemCreatedAt);
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public void LegacyPhotoQueueMigratesToGenericTransferIdentity()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string databasePath = Path.Combine(directory, "videos.db");
+            string filePath = Path.Combine(directory, "legacy-photo.jpg");
+            File.WriteAllBytes(filePath, [1, 2, 3]);
+            using (var connection = new SqliteConnection(
+                       $"Data Source={databasePath}"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE RecordingTransferQueue (
+                        Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        LocalVideoRecordId INTEGER NOT NULL,
+                        LocalPhotoRecordId INTEGER NOT NULL DEFAULT 0,
+                        MediaKind TEXT NOT NULL DEFAULT 'video',
+                        LocalFilePath TEXT NOT NULL,
+                        FileSha256 TEXT DEFAULT '',
+                        SourceSessionId TEXT NOT NULL,
+                        TargetNodeId TEXT NOT NULL,
+                        TargetAddress TEXT NOT NULL,
+                        State TEXT NOT NULL DEFAULT 'Pending',
+                        ServerOffset INTEGER NOT NULL DEFAULT 0,
+                        RetryCount INTEGER NOT NULL DEFAULT 0,
+                        LastError TEXT DEFAULT '',
+                        NextAttemptAt TEXT,
+                        RemoteVideoRecordId INTEGER,
+                        CacheDeletedAt TEXT,
+                        CreatedAt TEXT NOT NULL,
+                        UpdatedAt TEXT NOT NULL
+                    );
+                    INSERT INTO RecordingTransferQueue (
+                        LocalVideoRecordId, LocalPhotoRecordId, MediaKind,
+                        LocalFilePath, SourceSessionId, TargetNodeId,
+                        TargetAddress, State, CreatedAt, UpdatedAt)
+                    VALUES (
+                        -4, 4, 'photo', $path, 'legacy-photo-session',
+                        'target-1', 'http://target-1', 'Pending',
+                        '2026-11-01 00:00:00', '2026-11-01 00:00:00');
+                    """;
+                command.Parameters.AddWithValue("$path", filePath);
+                command.ExecuteNonQuery();
+            }
+
+            using var queue = new RecordingTransferQueueStore(
+                databasePath);
+            RecordingTransferTask task = Assert.Single(
+                queue.GetReady(DateTime.UtcNow));
+            Assert.Equal(TransferKinds.Photo, task.TransferKind);
+            Assert.Equal(4, task.LocalRecordId);
+            Assert.Equal("image/jpeg", task.ContentType);
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public void GenericFileTransferRetainsContentTypeMetadataAndDirectionTarget()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string databasePath = Path.Combine(directory, "videos.db");
+            string filePath = Path.Combine(directory, "client-update.zip");
+            File.WriteAllBytes(filePath, [1, 2, 3, 4]);
+            using var database = new VideoDatabase(databasePath);
+            using var queue = new RecordingTransferQueueStore(databasePath);
+            DateTime itemCreatedAt = new(
+                2026,
+                11,
+                1,
+                8,
+                30,
+                0,
+                DateTimeKind.Utc);
+            string metadata =
+                """{"purpose":"client-update","version":"0.0.80","channel":"stable"}""";
+
+            Assert.True(queue.EnqueueTransfer(
+                new TransferQueueItem(
+                    TransferKinds.File,
+                    9,
+                    filePath,
+                    "application/zip",
+                    "update-job-9",
+                    "target-client-1",
+                    "http://target-client-1:5280",
+                    metadata,
+                    itemCreatedAt),
+                DateTime.UtcNow));
+
+            RecordingTransferTask task = Assert.Single(
+                queue.GetReady(DateTime.UtcNow));
+            Assert.Equal(TransferKinds.File, task.TransferKind);
+            Assert.Equal(9, task.LocalRecordId);
+            Assert.Equal("application/zip", task.ContentType);
+            Assert.Equal("target-client-1", task.TargetNodeId);
+            Assert.Equal(metadata, task.MetadataJson);
+            Assert.Equal(itemCreatedAt, task.ItemCreatedAt);
+
+            queue.MarkUploaded(
+                task.Id,
+                81,
+                BackupRequestAuthentication.CurrentVersion,
+                "signed-receipt",
+                DateTime.UtcNow);
+            RecordingTransferTask verified = Assert.Single(
+                queue.GetVerifiedWithLocalCache());
+            Assert.Equal(81, verified.RemoteRecordId);
+            Assert.Equal(TransferKinds.File, verified.TransferKind);
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public void VerifiedCleanupPoolOrdersVideoPhotoAndFileByActualCreatedTime()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string databasePath = Path.Combine(directory, "videos.db");
+            using var database = new VideoDatabase(databasePath);
+            using var queue = new RecordingTransferQueueStore(databasePath);
+
+            void Enqueue(
+                string kind,
+                long localRecordId,
+                string fileName,
+                DateTime createdAt)
+            {
+                string path = Path.Combine(directory, fileName);
+                File.WriteAllBytes(path, [1, 2, 3]);
+                Assert.True(queue.EnqueueTransfer(
+                    new TransferQueueItem(
+                        kind,
+                        localRecordId,
+                        path,
+                        kind == TransferKinds.Photo
+                            ? "image/jpeg"
+                            : kind == TransferKinds.Video
+                                ? "video/mp4"
+                                : "application/octet-stream",
+                        $"session-{kind}",
+                        "target-1",
+                        "http://target-1",
+                        "{}",
+                        createdAt),
+                    DateTime.UtcNow));
+                RecordingTransferTask task = queue
+                    .GetReady(DateTime.UtcNow)
+                    .Single(item => item.TransferKind == kind);
+                queue.MarkUploaded(
+                    task.Id,
+                    localRecordId + 100,
+                    BackupRequestAuthentication.CurrentVersion,
+                    $"receipt-{kind}",
+                    DateTime.UtcNow);
+            }
+
+            Enqueue(
+                TransferKinds.Photo,
+                2,
+                "middle-photo.jpg",
+                new DateTime(2026, 11, 2, 0, 0, 0, DateTimeKind.Utc));
+            Enqueue(
+                TransferKinds.Video,
+                1,
+                "oldest-video.mp4",
+                new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc));
+            Enqueue(
+                TransferKinds.File,
+                3,
+                "newest-file.zip",
+                new DateTime(2026, 11, 3, 0, 0, 0, DateTimeKind.Utc));
+
+            Assert.Equal(
+                [
+                    TransferKinds.Video,
+                    TransferKinds.Photo,
+                    TransferKinds.File
+                ],
+                queue.GetVerifiedWithLocalCache()
+                    .Select(task => task.TransferKind));
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public void PhotoCleanupCandidatesUseCaptureTimeOldestFirst()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string photoRoot = Path.Combine(directory, "photos");
+            Directory.CreateDirectory(photoRoot);
+            string databasePath = Path.Combine(directory, "videos.db");
+            using var database = new VideoDatabase(databasePath);
+            var photoStore = new PhotoStore(databasePath);
+            using var queue = new RecordingTransferQueueStore(databasePath);
+
+            long Enqueue(DateTimeOffset createdAt, string name)
+            {
+                string path = Path.Combine(photoRoot, name);
+                File.WriteAllBytes(path, [1, 2, 3]);
+                PhotoRecord photo = photoStore.Add(
+                    name,
+                    "发货",
+                    path,
+                    "pc-photo-device",
+                    "照片工位",
+                    1920,
+                    1080,
+                    3,
+                    createdAt,
+                    contentSha256: name,
+                    sourceSessionId: $"session-{name}");
+                Assert.True(queue.EnqueueTransfer(
+                    new TransferQueueItem(
+                        TransferKinds.Photo,
+                        photo.Id,
+                        path,
+                        "image/jpeg",
+                        photo.SourceSessionId,
+                        "host-1",
+                        "http://host",
+                        "{}",
+                        createdAt.LocalDateTime),
+                    DateTime.UtcNow));
+                RecordingTransferTask task = Assert.Single(
+                    queue.GetReady(DateTime.UtcNow));
+                queue.MarkUploaded(
+                    task.Id,
+                    photo.Id,
+                    BackupRequestAuthentication.CurrentVersion,
+                    "receipt",
+                    DateTime.UtcNow);
+                return photo.Id;
+            }
+
+            long newer = Enqueue(
+                new DateTimeOffset(2026, 7, 19, 11, 0, 0, TimeSpan.Zero),
+                "newer.jpg");
+            long older = Enqueue(
+                new DateTimeOffset(2026, 7, 19, 10, 0, 0, TimeSpan.Zero),
+                "older.jpg");
+
+            IReadOnlyList<RecordingTransferTask> candidates =
+                queue.GetVerifiedWithLocalCache()
+                    .Where(task =>
+                        task.TransferKind == TransferKinds.Photo)
+                    .ToArray();
+            Assert.Equal(
+                [older, newer],
+                candidates.Select(task => task.LocalPhotoRecordId));
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public async Task Transfer_UploadsPhotoAndStoresVerifiedReceipt()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string databasePath = Path.Combine(directory, "videos.db");
+            string photoRoot = Path.Combine(directory, "photos");
+            Directory.CreateDirectory(photoRoot);
+            string photoPath = Path.Combine(photoRoot, "Photo_TRACK_Ship.jpg");
+            byte[] photoBytes = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 0xFF, 0xD9];
+            await File.WriteAllBytesAsync(
+                photoPath,
+                photoBytes,
+                TestContext.Current.CancellationToken);
+            using var database = new VideoDatabase(databasePath);
+            var photoStore = new PhotoStore(databasePath);
+            PhotoRecord photo = photoStore.Add(
+                "PHOTO-UPLOAD",
+                "发货",
+                photoPath,
+                "pc-photo-device",
+                "照片工位",
+                1920,
+                1080,
+                photoBytes.Length,
+                DateTimeOffset.Now,
+                contentSha256: Convert.ToHexString(
+                    System.Security.Cryptography.SHA256.HashData(photoBytes))
+                    .ToLowerInvariant(),
+                sourceSessionId: "photo-upload-session");
+            string targetNodeId = Guid.NewGuid().ToString("D");
+            AppConfig config = CreateConfig(directory, targetNodeId);
+            var handler = new BackupProtocolHandler(
+                verified: true,
+                targetNodeId,
+                config.NodeId,
+                uploadPhotos: true);
+            using var client = new HttpClient(handler);
+            using var store = new RecordingTransferQueueStore(databasePath);
+            using (var service = new RecordingTransferService(
+                       store,
+                       database,
+                       () => config,
+                       client,
+                       nodeInfoResolver: (_, _) =>
+                           Task.FromResult<PackingProofNodeInfo?>(
+                               CreateHost(targetNodeId)),
+                       photoStore: photoStore))
+            {
+                service.RequestCompletedPhotosScan();
+                Assert.Equal(
+                    1,
+                    await service.ProcessReadyOnceAsync(
+                        TestContext.Current.CancellationToken));
+            }
+
+            using var reopened = new RecordingTransferQueueStore(
+                databasePath);
+            IReadOnlyList<RecordingTransferTask> uploaded =
+                reopened.GetVerifiedWithLocalCache();
+            RecordingTransferTask task = Assert.Single(uploaded);
+            Assert.Equal(photo.Id, task.LocalPhotoRecordId);
+            Assert.Equal(77, task.RemoteVideoRecordId);
+            Assert.True(handler.SawPhotoUpload);
+            Assert.Equal("image/jpeg", handler.ReceivedMimeType);
+            Assert.Equal("", handler.ReceivedPhotoRecordingSessionId);
+            Assert.True(File.Exists(photoPath));
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public async Task Transfer_UploadsGenericFileToTargetNode()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string databasePath = Path.Combine(directory, "videos.db");
+            string filePath = Path.Combine(directory, "client-update.zip");
+            byte[] file = [0x50, 0x4B, 0x03, 0x04, 8, 9, 10];
+            await File.WriteAllBytesAsync(
+                filePath,
+                file,
+                TestContext.Current.CancellationToken);
+            using var database = new VideoDatabase(databasePath);
+            string targetNodeId = Guid.NewGuid().ToString("D");
+            AppConfig config = CreateConfig(directory, targetNodeId);
+            var handler = new BackupProtocolHandler(
+                verified: true,
+                targetNodeId,
+                config.NodeId,
+                uploadFiles: true);
+            using var client = new HttpClient(handler);
+            using var store = new RecordingTransferQueueStore(databasePath);
+            const string metadata =
+                """{"version":"0.0.80","purpose":"client-update"}""";
+            Assert.True(store.EnqueueTransfer(
+                new TransferQueueItem(
+                    "app-update",
+                    9,
+                    filePath,
+                    "application/zip",
+                    "client-update-job",
+                    targetNodeId,
+                    config.LastKnownHostAddress,
+                    metadata,
+                    DateTime.UtcNow),
+                DateTime.UtcNow));
+            using (var service = new RecordingTransferService(
+                       store,
+                       database,
+                       () => config,
+                       client,
+                       nodeInfoResolver: (_, _) =>
+                           Task.FromResult<PackingProofNodeInfo?>(
+                               CreateHost(targetNodeId))))
+            {
+                Assert.Equal(
+                    1,
+                    await service.ProcessReadyOnceAsync(
+                        TestContext.Current.CancellationToken));
+            }
+
+            using var reopened = new RecordingTransferQueueStore(
+                databasePath);
+            RecordingTransferTask uploaded = Assert.Single(
+                reopened.GetVerifiedWithLocalCache());
+            Assert.Equal("app-update", uploaded.TransferKind);
+            Assert.Equal(91, uploaded.RemoteRecordId);
+            Assert.True(handler.SawGenericFileUpload);
+            Assert.Equal("app-update", handler.ReceivedFileKind);
+            Assert.Equal(metadata, handler.ReceivedFileMetadata);
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public async Task LinkedPhotoWaitsUntilItsRecordingIsUploaded()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string databasePath = Path.Combine(directory, "videos.db");
+            string photoRoot = Path.Combine(directory, "photos");
+            Directory.CreateDirectory(photoRoot);
+            string videoPath = Path.Combine(directory, "linked-video.mp4");
+            string photoPath = Path.Combine(photoRoot, "linked-photo.jpg");
+            byte[] photoBytes = [0xFF, 0xD8, 0xFF, 0xD9];
+            await File.WriteAllBytesAsync(
+                videoPath,
+                [1, 2, 3],
+                TestContext.Current.CancellationToken);
+            await File.WriteAllBytesAsync(
+                photoPath,
+                photoBytes,
+                TestContext.Current.CancellationToken);
+            using var database = new VideoDatabase(databasePath);
+            long videoRecordId = database.InsertVideoRecord(
+                "LINKED-PHOTO",
+                "发货",
+                "h264",
+                "test",
+                videoPath,
+                DateTime.Now.AddMinutes(-1));
+            database.UpdateVideoRecordOnStop(
+                videoRecordId,
+                DateTime.Now,
+                10,
+                3,
+                "手动");
+            VideoRecord video = database.GetVideoById(videoRecordId)!;
+            var photoStore = new PhotoStore(databasePath);
+            photoStore.Add(
+                "LINKED-PHOTO",
+                "发货",
+                photoPath,
+                "pc-photo-device",
+                "照片工位",
+                1920,
+                1080,
+                photoBytes.Length,
+                DateTimeOffset.Now,
+                recordingRecordId: videoRecordId,
+                contentSha256: Convert.ToHexString(
+                    System.Security.Cryptography.SHA256.HashData(photoBytes))
+                    .ToLowerInvariant(),
+                sourceSessionId: "linked-photo-session");
+            string targetNodeId = Guid.NewGuid().ToString("D");
+            AppConfig config = CreateConfig(directory, targetNodeId);
+            var handler = new BackupProtocolHandler(
+                verified: true,
+                targetNodeId,
+                config.NodeId,
+                uploadPhotos: true);
+            using var client = new HttpClient(handler);
+            using var store = new RecordingTransferQueueStore(databasePath);
+            using (var service = new RecordingTransferService(
+                       store,
+                       database,
+                       () => config,
+                       client,
+                       nodeInfoResolver: (_, _) =>
+                           Task.FromResult<PackingProofNodeInfo?>(
+                               CreateHost(targetNodeId)),
+                       photoStore: photoStore))
+            {
+                service.RequestCompletedPhotosScan();
+                Assert.Equal(
+                    0,
+                    await service.ProcessReadyOnceAsync(
+                        TestContext.Current.CancellationToken));
+
+                database.MarkVideoUploaded(videoRecordId, 42);
+                service.RequestCompletedPhotosScan();
+                Assert.Equal(
+                    1,
+                    await service.ProcessReadyOnceAsync(
+                        TestContext.Current.CancellationToken));
+            }
+
+            Assert.True(handler.SawPhotoUpload);
+            Assert.Equal(
+                video.SourceSessionId,
+                handler.ReceivedPhotoRecordingSessionId);
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
     [Fact]
     public async Task UnapprovedHostDoesNotQueueOrAbandonLocalRecordings()
     {
@@ -1589,6 +2208,8 @@ public sealed class RecordingTransferTests
 
     [Theory]
     [InlineData("session_conflict", true)]
+    [InlineData("recording_session_unavailable", true)]
+    [InlineData("photo_deleted", true)]
     [InlineData("upload_not_found", false)]
     public void ClassifyFailure_StopsOnlyOnDeterministicHostConflict(
         string errorCode,
@@ -2038,6 +2659,8 @@ public sealed class RecordingTransferTests
         string hostNodeId = "",
         string sourceDeviceId = "",
         bool uploadVideoCodec = false,
+        bool uploadPhotos = false,
+        bool uploadFiles = false,
         int sha256MismatchResponses = 0,
         bool storageUnavailable = false,
         int chunkSize = MobileBackupService.ChunkSizeBytes,
@@ -2051,6 +2674,12 @@ public sealed class RecordingTransferTests
         public bool SawPcSource { get; private set; }
         public string ReceivedMode { get; private set; } = "";
         public string ReceivedVideoCodec { get; private set; } = "";
+        public string ReceivedMimeType { get; private set; } = "";
+        public bool SawPhotoUpload { get; private set; }
+        public string ReceivedPhotoRecordingSessionId { get; private set; } = "";
+        public bool SawGenericFileUpload { get; private set; }
+        public string ReceivedFileKind { get; private set; } = "";
+        public string ReceivedFileMetadata { get; private set; } = "";
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -2064,7 +2693,12 @@ public sealed class RecordingTransferTests
             {
                 return Json(new
                 {
-                    features = new { uploadVideoCodec },
+                    features = new
+                    {
+                        uploadVideoCodec,
+                        uploadPhotos,
+                        uploadFiles
+                    },
                     storageAvailability = new
                     {
                         available = !storageUnavailable,
@@ -2094,6 +2728,9 @@ public sealed class RecordingTransferTests
                     await request.Content!.ReadAsStringAsync(cancellationToken));
                 string incomingSha256 =
                     document.RootElement.GetProperty("fileSha256").GetString()!;
+                ReceivedMimeType = document.RootElement
+                    .GetProperty("mimeType")
+                    .GetString() ?? "";
                 _totalBytes = document.RootElement.GetProperty("totalBytes").GetInt64();
                 if (!string.Equals(_sha256, incomingSha256, StringComparison.Ordinal))
                     ReceivedBytes = 0;
@@ -2120,6 +2757,96 @@ public sealed class RecordingTransferTests
                 using JsonDocument document = JsonDocument.Parse(
                     await request.Content!.ReadAsStringAsync(cancellationToken));
                 SawPcSource = document.RootElement.GetProperty("sourceDeviceKind").GetString() == "pc";
+                bool isPhoto = document.RootElement.TryGetProperty(
+                        "mediaKind",
+                        out JsonElement mediaKind)
+                    && mediaKind.GetString() == "photo";
+                if (isPhoto)
+                {
+                    JsonElement photo = document.RootElement.GetProperty("photo");
+                    string photoId = photo.GetProperty("id").GetString() ?? "";
+                    ReceivedPhotoRecordingSessionId = photo.TryGetProperty(
+                            "recordingSessionId",
+                            out JsonElement recordingSessionId)
+                        ? recordingSessionId.GetString() ?? ""
+                        : "";
+                    SawPhotoUpload = true;
+                    long photoVerifiedAt =
+                        DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    long photoRecordId = verified ? 77 : 0;
+                    string photoReceipt = verified
+                        ? BackupRequestAuthentication.CreatePhotoReceiptSignature(
+                            "0123456789abcdef0123456789abcdef",
+                            hostNodeId,
+                            sourceDeviceId,
+                            photoId,
+                            _sha256,
+                            ReceivedBytes,
+                            photoRecordId,
+                            photoVerifiedAt)
+                        : "";
+                    return Json(new
+                    {
+                        status = verified ? "verified" : "processing",
+                        mediaKind = "photo",
+                        fileSha256 = _sha256,
+                        recordId = photoRecordId,
+                        authVersion = verified
+                            ? BackupRequestAuthentication.CurrentVersion
+                            : 0,
+                        hostNodeId,
+                        sourceDeviceId,
+                        sourceSessionId = photoId,
+                        fileSizeBytes = ReceivedBytes,
+                        verifiedAtUnixSeconds = photoVerifiedAt,
+                        receiptSignature = photoReceipt
+                    });
+                }
+                if (document.RootElement.TryGetProperty(
+                        "file",
+                        out JsonElement file))
+                {
+                    string fileId = file.GetProperty("id").GetString() ?? "";
+                    ReceivedFileKind = mediaKind.GetString() ?? "";
+                    ReceivedFileMetadata = file.TryGetProperty(
+                            "metadataJson",
+                            out JsonElement fileMetadata)
+                        ? fileMetadata.GetString() ?? ""
+                        : "";
+                    SawGenericFileUpload = true;
+                    long fileVerifiedAt =
+                        DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    long fileRecordId = verified ? 91 : 0;
+                    string fileReceipt = verified
+                        ? BackupRequestAuthentication
+                            .CreateTransferReceiptSignature(
+                                "0123456789abcdef0123456789abcdef",
+                                hostNodeId,
+                                sourceDeviceId,
+                                fileId,
+                                ReceivedFileKind,
+                                _sha256,
+                                ReceivedBytes,
+                                fileRecordId,
+                                fileVerifiedAt)
+                        : "";
+                    return Json(new
+                    {
+                        status = verified ? "verified" : "processing",
+                        mediaKind = ReceivedFileKind,
+                        fileSha256 = _sha256,
+                        recordId = fileRecordId,
+                        authVersion = verified
+                            ? BackupRequestAuthentication.CurrentVersion
+                            : 0,
+                        hostNodeId,
+                        sourceDeviceId,
+                        sourceSessionId = fileId,
+                        fileSizeBytes = ReceivedBytes,
+                        verifiedAtUnixSeconds = fileVerifiedAt,
+                        receiptSignature = fileReceipt
+                    });
+                }
                 JsonElement sessions = document.RootElement.GetProperty("sessions");
                 if (sessions.GetArrayLength() != 1)
                     return new HttpResponseMessage(HttpStatusCode.BadRequest);
@@ -2157,6 +2884,7 @@ public sealed class RecordingTransferTests
                 return Json(new
                 {
                     status = verified ? "verified" : "processing",
+                    mediaKind = "video",
                     fileSha256 = _sha256,
                     recordId,
                     authVersion = verified ? BackupRequestAuthentication.CurrentVersion : 0,

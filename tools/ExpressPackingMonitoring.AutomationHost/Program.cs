@@ -29,7 +29,7 @@ database.UpdateVideoRecordOnStop(
     "H264",
     "automation");
 
-string photoPath = Path.Combine(dataDir, "AUTO_PHOTO_001.jpg");
+string photoPath = Path.Combine(dataDir, "Photo_AUTO_PHOTO_001_20261129_184032_Ship.jpg");
 File.WriteAllBytes(
     photoPath,
     Convert.FromBase64String(
@@ -44,7 +44,20 @@ photoStore.Add(
     1,
     1,
     new FileInfo(photoPath).Length,
-    DateTimeOffset.Now);
+    DateTimeOffset.Now.AddMinutes(-1));
+string linkedPhotoPath = Path.Combine(dataDir, "Photo_AUTO_WEB_001_20261129_184032_Ship.jpg");
+File.Copy(photoPath, linkedPhotoPath, overwrite: true);
+photoStore.Add(
+    "AUTO_WEB_001",
+    "发货",
+    linkedPhotoPath,
+    "automation",
+    "自动化电脑",
+    1,
+    1,
+    new FileInfo(linkedPhotoPath).Length,
+    DateTimeOffset.Now,
+    recordingRecordId: recordId);
 
 using var server = new WebServer(
     database,

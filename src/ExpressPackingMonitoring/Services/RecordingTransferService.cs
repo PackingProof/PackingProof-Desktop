@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http;
 using System.IO;
@@ -25,7 +26,7 @@ internal sealed record RecordingTransferHostHealth(
     DateTimeOffset? NextProbeAt,
     string Reason);
 
-internal sealed class RecordingTransferService : IDisposable
+internal sealed partial class RecordingTransferService : IDisposable
 {
     private const int EnqueueBatchSize = 500;
     private const int MaxEnqueueBatchesPerPass = 10;
@@ -43,6 +44,7 @@ internal sealed class RecordingTransferService : IDisposable
 
     private readonly RecordingTransferQueueStore _store;
     private readonly VideoDatabase _database;
+    private readonly PhotoStore? _photoStore;
     private readonly Func<AppConfig> _configProvider;
     private readonly Func<string, CancellationToken, Task<PackingProofNodeInfo?>> _nodeInfoResolver;
     private readonly Func<string, string, int, CancellationToken, Task<PackingProofNodeInfo?>> _hostResolver;
@@ -58,11 +60,15 @@ internal sealed class RecordingTransferService : IDisposable
     private readonly ConcurrentQueue<long> _completedRecordingEvents = new();
     private readonly SortedSet<long> _deferredRecordingIds = [];
     private readonly ConcurrentDictionary<string, bool> _uploadVideoCodecSupport = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _uploadPhotosSupport = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _uploadFilesSupport = new(StringComparer.OrdinalIgnoreCase);
     private Task? _worker;
     private long _enqueueScanAfterId;
+    private long _photoEnqueueScanAfterId;
     private long _deferredRecheckAfterId;
     private int _recheckAllDeferredRecordingsRequested;
     private int _completedRecordingScanRequested;
+    private int _completedPhotoScanRequested;
     private int _retryFailedTasksRequested;
     private int _processing;
     private int _activeOperations;
@@ -88,10 +94,12 @@ internal sealed class RecordingTransferService : IDisposable
         HttpClient? httpClient = null,
         Func<string, CancellationToken, Task<PackingProofNodeInfo?>>? nodeInfoResolver = null,
         Func<string, string, int, CancellationToken, Task<PackingProofNodeInfo?>>? hostResolver = null,
-        Action<PackingProofNodeInfo>? hostAddressChanged = null)
+        Action<PackingProofNodeInfo>? hostAddressChanged = null,
+        PhotoStore? photoStore = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _database = database ?? throw new ArgumentNullException(nameof(database));
+        _photoStore = photoStore;
         _configProvider = configProvider ?? throw new ArgumentNullException(nameof(configProvider));
         _nodeInfoResolver = nodeInfoResolver ?? WorkstationNetwork.GetNodeInfoAsync;
         _hostResolver = hostResolver
@@ -135,6 +143,7 @@ internal sealed class RecordingTransferService : IDisposable
             }
         }
         Interlocked.Exchange(ref _completedRecordingScanRequested, 1);
+        Interlocked.Exchange(ref _completedPhotoScanRequested, 1);
         _worker ??= Task.Run(() => WorkerLoopAsync(_cts.Token));
         Signal();
     }
@@ -171,12 +180,17 @@ internal sealed class RecordingTransferService : IDisposable
                     }
 
                     string sourceSessionId = ResolveSessionId(config, record);
-                    if (_store.Enqueue(
-                            record.Id,
-                            record.FilePath,
-                            sourceSessionId,
-                            config.LastKnownHostNodeId,
-                            config.LastKnownHostAddress,
+                    if (_store.EnqueueTransfer(
+                            new TransferQueueItem(
+                                TransferKinds.Video,
+                                record.Id,
+                                record.FilePath,
+                                "video/mp4",
+                                sourceSessionId,
+                                config.LastKnownHostNodeId,
+                                config.LastKnownHostAddress,
+                                "{}",
+                                record.StartTime),
                             DateTime.UtcNow))
                     {
                         added++;
@@ -292,12 +306,17 @@ internal sealed class RecordingTransferService : IDisposable
         }
 
         string sourceSessionId = ResolveSessionId(config, record);
-        return _store.Enqueue(
-            record.Id,
-            record.FilePath,
-            sourceSessionId,
-            config.LastKnownHostNodeId,
-            config.LastKnownHostAddress,
+        return _store.EnqueueTransfer(
+            new TransferQueueItem(
+                TransferKinds.Video,
+                record.Id,
+                record.FilePath,
+                "video/mp4",
+                sourceSessionId,
+                config.LastKnownHostNodeId,
+                config.LastKnownHostAddress,
+                "{}",
+                record.StartTime),
             DateTime.UtcNow)
                 ? 1
                 : 0;
@@ -305,6 +324,9 @@ internal sealed class RecordingTransferService : IDisposable
 
     public void RetryNow()
     {
+        _uploadVideoCodecSupport.Clear();
+        _uploadPhotosSupport.Clear();
+        _uploadFilesSupport.Clear();
         Interlocked.Exchange(
             ref _recheckAllDeferredRecordingsRequested,
             1);
@@ -493,6 +515,26 @@ internal sealed class RecordingTransferService : IDisposable
             if (!await EnsureHostReadyForProcessingAsync(cancellationToken).ConfigureAwait(false))
                 return 0;
 
+            if (Volatile.Read(ref _completedPhotoScanRequested) != 0
+                && !string.IsNullOrWhiteSpace(config.LastKnownHostNodeId)
+                && !string.IsNullOrWhiteSpace(config.LastKnownHostAddress))
+            {
+                await SupportsUploadPhotosAsync(
+                        config,
+                        config.LastKnownHostAddress,
+                        config.LastKnownHostNodeId,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                if (_uploadPhotosSupport.TryGetValue(
+                        config.LastKnownHostNodeId,
+                        out bool uploadPhotos)
+                    && uploadPhotos)
+                {
+                    Interlocked.Exchange(ref _completedPhotoScanRequested, 0);
+                    EnqueueCompletedPhotos(config);
+                }
+            }
+
             int processed = 0;
             foreach (RecordingTransferTask task in _store.GetReady(DateTime.UtcNow))
             {
@@ -567,7 +609,23 @@ internal sealed class RecordingTransferService : IDisposable
         }
     }
 
-    private async Task ProcessTaskAsync(RecordingTransferTask task, CancellationToken cancellationToken)
+    private Task ProcessTaskAsync(
+        RecordingTransferTask task,
+        CancellationToken cancellationToken) =>
+        task.TransferKind switch
+        {
+            TransferKinds.Photo => ProcessPhotoTaskAsync(
+                task,
+                cancellationToken),
+            TransferKinds.Video => ProcessVideoTaskAsync(
+                task,
+                cancellationToken),
+            _ => ProcessFileTaskAsync(task, cancellationToken)
+        };
+
+    private async Task ProcessVideoTaskAsync(
+        RecordingTransferTask task,
+        CancellationToken cancellationToken)
     {
         DateTime now = DateTime.UtcNow;
         try
@@ -719,6 +777,9 @@ internal sealed class RecordingTransferService : IDisposable
                 completed.ReceiptSignature,
                 DateTime.UtcNow);
             _database.MarkVideoUploaded(task.LocalVideoRecordId, completed.RecordId);
+            EnqueueCompletedPhotosForRecording(
+                config,
+                task.LocalVideoRecordId);
             ProgressChanged?.Invoke(new RecordingTransferProgress(
                 task.Id, totalBytes, totalBytes, RecordingTransferStates.Uploaded));
             RuntimeLog.Info(
@@ -731,75 +792,87 @@ internal sealed class RecordingTransferService : IDisposable
         }
         catch (Exception ex)
         {
-            if (ex is RecordingTransferHostException { RetryWholeFile: true } wholeFile)
-            {
-                HandleWholeFileRetry(task, wholeFile, now);
-                return;
-            }
+            HandleTaskFailure(task, ex, now);
+        }
+    }
 
-            int retryCount = task.RetryCount + 1;
-            string stopReason = RecordingTransferFailurePolicy.ClassifyFailure(ex);
-            string failureKind = RecordingTransferFailurePolicy.ClassifyFailureKind(ex);
-            if (stopReason.Length > 0)
-            {
-                AbandonTask(task, stopReason, now, failureKind);
-                return;
-            }
+    private void HandleTaskFailure(
+        RecordingTransferTask task,
+        Exception ex,
+        DateTime now)
+    {
+        if (ex is RecordingTransferHostException { RetryWholeFile: true } wholeFile)
+        {
+            HandleWholeFileRetry(task, wholeFile, now);
+            return;
+        }
 
-            if (IsHostPauseFailure(failureKind))
-            {
-                int retryAfterSeconds = ex is RecordingTransferHostException host
-                    ? host.RetryAfterSeconds
-                    : 0;
-                _store.DeferForHost(task.Id, ex.Message, failureKind, now);
-                PauseHost(failureKind, ex.Message, now, retryAfterSeconds);
-                ProgressChanged?.Invoke(new RecordingTransferProgress(
-                    task.Id,
-                    task.ServerOffset,
-                    GetExistingLength(task.LocalFilePath),
-                    RecordingTransferStates.Pending,
-                    ex.Message));
-                RuntimeLog.Warn(
-                    "RecordingTransfer",
-                    $"Host paused localRecord={task.LocalVideoRecordId}, kind={failureKind}, error={ex.Message}");
-                return;
-            }
+        int retryCount = task.RetryCount + 1;
+        string stopReason = RecordingTransferFailurePolicy.ClassifyFailure(ex);
+        string failureKind = RecordingTransferFailurePolicy.ClassifyFailureKind(ex);
+        if (stopReason.Length > 0)
+        {
+            AbandonTask(task, stopReason, now, failureKind);
+            return;
+        }
 
-            TimeSpan backoff = GetBackoff(retryCount, task.Id);
-            if (failureKind == RecordingTransferFailureKinds.HostWriteBusy)
-            {
-                DateTime nextAttemptAt = now.Add(backoff);
-                _store.DeferForRetry(
-                    task.Id,
-                    ex.Message,
-                    failureKind,
-                    nextAttemptAt,
-                    now);
-                ProgressChanged?.Invoke(new RecordingTransferProgress(
-                    task.Id,
-                    task.ServerOffset,
-                    GetExistingLength(task.LocalFilePath),
-                    RecordingTransferStates.Pending,
-                    ex.Message));
-                RuntimeLog.Info(
-                    "RecordingTransfer",
-                    $"Host disk busy, deferred localRecord={task.LocalVideoRecordId}, next={nextAttemptAt:O}");
-                return;
-            }
-            _store.MarkFailed(
-                task.Id,
-                retryCount,
-                ex.Message,
-                now.Add(backoff),
-                now,
-                failureKind);
+        if (IsHostPauseFailure(failureKind))
+        {
+            int retryAfterSeconds = ex is RecordingTransferHostException host
+                ? host.RetryAfterSeconds
+                : 0;
+            _store.DeferForHost(task.Id, ex.Message, failureKind, now);
+            PauseHost(failureKind, ex.Message, now, retryAfterSeconds);
             ProgressChanged?.Invoke(new RecordingTransferProgress(
-                task.Id, task.ServerOffset, GetExistingLength(task.LocalFilePath),
-                RecordingTransferStates.Failed, ex.Message));
+                task.Id,
+                task.ServerOffset,
+                GetExistingLength(task.LocalFilePath),
+                RecordingTransferStates.Pending,
+                ex.Message));
             RuntimeLog.Warn(
                 "RecordingTransfer",
-                $"Upload deferred localRecord={task.LocalVideoRecordId}, retry={retryCount}, error={ex.Message}");
+                $"Host paused task={task.Id}, kind={failureKind}, error={ex.Message}");
+            return;
         }
+
+        TimeSpan backoff = GetBackoff(retryCount, task.Id);
+        if (failureKind == RecordingTransferFailureKinds.HostWriteBusy)
+        {
+            DateTime nextAttemptAt = now.Add(backoff);
+            _store.DeferForRetry(
+                task.Id,
+                ex.Message,
+                failureKind,
+                nextAttemptAt,
+                now);
+            ProgressChanged?.Invoke(new RecordingTransferProgress(
+                task.Id,
+                task.ServerOffset,
+                GetExistingLength(task.LocalFilePath),
+                RecordingTransferStates.Pending,
+                ex.Message));
+            RuntimeLog.Info(
+                "RecordingTransfer",
+                $"Host disk busy, deferred task={task.Id}, next={nextAttemptAt:O}");
+            return;
+        }
+
+        _store.MarkFailed(
+            task.Id,
+            retryCount,
+            ex.Message,
+            now.Add(backoff),
+            now,
+            failureKind);
+        ProgressChanged?.Invoke(new RecordingTransferProgress(
+            task.Id,
+            task.ServerOffset,
+            GetExistingLength(task.LocalFilePath),
+            RecordingTransferStates.Failed,
+            ex.Message));
+        RuntimeLog.Warn(
+            "RecordingTransfer",
+            $"Upload deferred task={task.Id}, retry={retryCount}, error={ex.Message}");
     }
 
     private void HandleWholeFileRetry(
@@ -903,7 +976,12 @@ internal sealed class RecordingTransferService : IDisposable
             {
                 FileSha256 = sha256,
                 TotalBytes = totalBytes,
-                MimeType = "video/mp4",
+                MimeType = !string.IsNullOrWhiteSpace(task.ContentType)
+                    ? task.ContentType
+                    : task.TransferKind == TransferKinds.Photo
+                        ? "image/jpeg"
+                        : "video/mp4",
+                TransferKind = task.TransferKind,
                 AppVersion = AppVersion.Current
             },
             config);
@@ -1027,6 +1105,10 @@ internal sealed class RecordingTransferService : IDisposable
                 await SendAsync<MobileBackupCapabilitiesResponse>(request, cancellationToken).ConfigureAwait(false);
             bool supported = response.Features?.UploadVideoCodec == true;
             _uploadVideoCodecSupport[task.TargetNodeId] = supported;
+            _uploadPhotosSupport[task.TargetNodeId] =
+                response.Features?.UploadPhotos == true;
+            _uploadFilesSupport[task.TargetNodeId] =
+                response.Features?.UploadFiles == true;
             return supported;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -1115,6 +1197,12 @@ internal sealed class RecordingTransferService : IDisposable
             || !string.Equals(completed.HostNodeId, task.TargetNodeId, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(completed.SourceDeviceId, config.NodeId, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(completed.SourceSessionId, task.SourceSessionId, StringComparison.Ordinal)
+            || !string.Equals(
+                MobileBackupService.NormalizeTransferKind(
+                    completed.MediaKind,
+                    task.ContentType),
+                task.TransferKind,
+                StringComparison.Ordinal)
             || completed.FileSizeBytes != fileSizeBytes
             || !BackupRequestAuthentication.IsFresh(
                 completed.VerifiedAtUnixSeconds,
@@ -1122,15 +1210,39 @@ internal sealed class RecordingTransferService : IDisposable
         {
             throw new InvalidDataException("备份主机返回的完整性确认信息不一致");
         }
-        string expected = BackupRequestAuthentication.CreateReceiptSignature(
-            config.LastKnownHostAccessKey,
-            completed.HostNodeId,
-            completed.SourceDeviceId,
-            completed.SourceSessionId,
-            fileSha256,
-            fileSizeBytes,
-            completed.RecordId,
-            completed.VerifiedAtUnixSeconds);
+        string expected = task.TransferKind switch
+        {
+            TransferKinds.Photo =>
+                BackupRequestAuthentication.CreatePhotoReceiptSignature(
+                config.LastKnownHostAccessKey,
+                completed.HostNodeId,
+                completed.SourceDeviceId,
+                completed.SourceSessionId,
+                fileSha256,
+                fileSizeBytes,
+                completed.RecordId,
+                completed.VerifiedAtUnixSeconds),
+            TransferKinds.Video =>
+                BackupRequestAuthentication.CreateReceiptSignature(
+                config.LastKnownHostAccessKey,
+                completed.HostNodeId,
+                completed.SourceDeviceId,
+                completed.SourceSessionId,
+                fileSha256,
+                fileSizeBytes,
+                completed.RecordId,
+                completed.VerifiedAtUnixSeconds),
+            _ => BackupRequestAuthentication.CreateTransferReceiptSignature(
+                config.LastKnownHostAccessKey,
+                completed.HostNodeId,
+                completed.SourceDeviceId,
+                completed.SourceSessionId,
+                task.TransferKind,
+                fileSha256,
+                fileSizeBytes,
+                completed.RecordId,
+                completed.VerifiedAtUnixSeconds)
+        };
         if (!BackupRequestAuthentication.FixedTimeEquals(expected, completed.ReceiptSignature))
             throw new InvalidDataException("备份主机的完整性确认签名无效");
         return BackupRequestAuthentication.CurrentVersion;
@@ -1294,6 +1406,14 @@ internal sealed class RecordingTransferService : IDisposable
                         capabilitiesRequest,
                         cancellationToken)
                     .ConfigureAwait(false);
+            _uploadVideoCodecSupport[node.NodeId] =
+                capabilities.Features?.UploadVideoCodec == true;
+            _uploadPhotosSupport[node.NodeId] =
+                capabilities.Features?.UploadPhotos == true;
+            _uploadFilesSupport[node.NodeId] =
+                capabilities.Features?.UploadFiles == true;
+            if (capabilities.Features?.UploadPhotos == true)
+                Interlocked.Exchange(ref _completedPhotoScanRequested, 1);
             if (capabilities.StorageAvailability is { Available: false } storage)
             {
                 HostConnectionState storageState = string.Equals(
@@ -1672,6 +1792,7 @@ internal sealed class RecordingTransferService : IDisposable
     private sealed class MobileBackupCompleteResponse
     {
         public string Status { get; set; } = "";
+        public string MediaKind { get; set; } = "video";
         public string FileSha256 { get; set; } = "";
         public long RecordId { get; set; }
         public int AuthVersion { get; set; }
@@ -1692,6 +1813,8 @@ internal sealed class RecordingTransferService : IDisposable
     private sealed class MobileBackupFeaturesResponse
     {
         public bool UploadVideoCodec { get; set; }
+        public bool UploadPhotos { get; set; }
+        public bool UploadFiles { get; set; }
     }
 
     private sealed class MobileBackupStorageAvailabilityResponse

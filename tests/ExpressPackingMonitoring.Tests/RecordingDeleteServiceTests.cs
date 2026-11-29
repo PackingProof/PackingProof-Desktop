@@ -182,6 +182,68 @@ public sealed class RecordingDeleteServiceTests : IDisposable
     }
 
     [Fact]
+    public void StartupRecovery_HandlesPhotoDeleteStaging()
+    {
+        string photoRoot = Directory.CreateDirectory(
+            Path.Combine(_directory, "SeparatePhotoRoot")).FullName;
+        string activePath = Path.Combine(photoRoot, "active-photo.jpg");
+        string deletedPath = Path.Combine(photoRoot, "deleted-photo.jpg");
+        File.WriteAllBytes(activePath, new byte[16]);
+        File.WriteAllBytes(deletedPath, new byte[16]);
+        PhotoRecord active = _photoStore.Add(
+            "ACTIVE-PHOTO",
+            "发货",
+            activePath,
+            "device-1",
+            "电脑1",
+            100,
+            100,
+            16,
+            DateTimeOffset.Now);
+        PhotoRecord deleted = _photoStore.Add(
+            "DELETED-PHOTO",
+            "发货",
+            deletedPath,
+            "device-1",
+            "电脑1",
+            100,
+            100,
+            16,
+            DateTimeOffset.Now);
+        string activePending = RecordingDeleteStaging.GetPendingPath(activePath);
+        string deletedPending = RecordingDeleteStaging.GetPendingPath(deletedPath);
+        File.Move(activePath, activePending);
+        File.Move(deletedPath, deletedPending);
+        Assert.True(_photoStore.MarkDeleted(deleted.Id, "UserRequested"));
+
+        RecordingDeleteStaging.RecoverOrphans(
+            _database,
+            [_directory, photoRoot],
+            _photoStore);
+
+        Assert.True(File.Exists(activePath));
+        Assert.False(File.Exists(activePending));
+        Assert.NotNull(_photoStore.Get(active.Id));
+        Assert.False(File.Exists(deletedPending));
+        Assert.Null(_photoStore.Get(deleted.Id));
+    }
+
+    [Fact]
+    public void StartupRecovery_CleansDuplicatePendingWhenOriginalExists()
+    {
+        (long id, string filePath) = InsertFinishedRecording(
+            orderId: "单号重复暂存");
+        string pendingPath = RecordingDeleteStaging.GetPendingPath(filePath);
+        File.Copy(filePath, pendingPath);
+
+        RecordingDeleteStaging.RecoverOrphans(_database, [_directory]);
+
+        Assert.True(File.Exists(filePath));
+        Assert.False(File.Exists(pendingPath));
+        Assert.NotNull(_database.GetVideoById(id));
+    }
+
+    [Fact]
     public async Task Delete_RemovesLocalFileAndKeepsDeletionRecord()
     {
         (long id, string filePath) = InsertFinishedRecording();

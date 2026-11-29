@@ -152,7 +152,7 @@ public sealed class MobileBackupStorageAdmissionTests
     }
 
     [Fact]
-    public void NewUploadsSpreadAcrossDistinctPhysicalDisksAndPersistTheirRoot()
+    public void NewUploadsStayOnFirstDiskUntilItsWriteSlotsAreReserved()
     {
         string directory = CreateTempDirectory();
         try
@@ -169,6 +169,61 @@ public sealed class MobileBackupStorageAdmissionTests
 
             MobileBackupCreateRequest first = Request("first", 8 * 1024 * 1024);
             MobileBackupCreateRequest second = Request("second", 8 * 1024 * 1024);
+            MobileBackupCreateRequest third = Request("third", 8 * 1024 * 1024);
+            service.CreateOrResume(first, "phone-a");
+            service.CreateOrResume(second, "phone-b");
+            service.CreateOrResume(third, "phone-c");
+
+            Assert.Equal(rootA, ReadUploadRoot(directory, first.FileSha256));
+            Assert.Equal(rootA, ReadUploadRoot(directory, second.FileSha256));
+            Assert.Equal(rootB, ReadUploadRoot(directory, third.FileSha256));
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public void NewUploadMovesToNextConfiguredDiskWhenFirstDiskCannotReserveSpace()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string rootA = Directory.CreateDirectory(Path.Combine(directory, "disk-a")).FullName;
+            string rootB = Directory.CreateDirectory(Path.Combine(directory, "disk-b")).FullName;
+            long volumeTotalBytes = 10 * GiB;
+            long rootAAvailableBytes =
+                StorageSpacePolicy.CalculateMinimumReserveBytes(
+                    volumeTotalBytes,
+                    StorageSpacePolicy.IsSystemDrive(rootA))
+                + (4L * 1024 * 1024);
+            using var database = new VideoDatabase(Path.Combine(directory, "videos.db"));
+            var service = new MobileBackupService(
+                database,
+                Path.Combine(directory, "state"),
+                () => rootA,
+                storageVolumeProbe: path =>
+                {
+                    string root = Path.GetFullPath(path);
+                    return string.Equals(root, rootA, StringComparison.OrdinalIgnoreCase)
+                        ? new StorageVolumeInfo(
+                            rootA,
+                            volumeTotalBytes,
+                            rootAAvailableBytes,
+                            "volume-a",
+                            "physical-disk:0")
+                        : new StorageVolumeInfo(
+                            rootB,
+                            volumeTotalBytes,
+                            5 * GiB,
+                            "volume-b",
+                            "physical-disk:1");
+                },
+                recordingRootsResolver: () => [rootA, rootB]);
+
+            MobileBackupCreateRequest first = Request("first", 1024L * 1024);
+            MobileBackupCreateRequest second = Request("second", 4L * 1024 * 1024);
             service.CreateOrResume(first, "phone-a");
             service.CreateOrResume(second, "phone-b");
 
@@ -219,11 +274,14 @@ public sealed class MobileBackupStorageAdmissionTests
 
             MobileBackupCreateRequest first = Request("first", 8 * 1024 * 1024);
             MobileBackupCreateRequest second = Request("second", 8 * 1024 * 1024);
+            MobileBackupCreateRequest third = Request("third", 8 * 1024 * 1024);
             service.CreateOrResume(first, "phone-a");
             service.CreateOrResume(second, "phone-b");
+            service.CreateOrResume(third, "phone-c");
 
             Assert.Equal(rootC, ReadUploadRoot(directory, first.FileSha256));
-            Assert.Equal(rootE, ReadUploadRoot(directory, second.FileSha256));
+            Assert.Equal(rootC, ReadUploadRoot(directory, second.FileSha256));
+            Assert.Equal(rootE, ReadUploadRoot(directory, third.FileSha256));
         }
         finally
         {

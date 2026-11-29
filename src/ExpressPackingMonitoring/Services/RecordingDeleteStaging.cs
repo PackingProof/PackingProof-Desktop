@@ -82,6 +82,8 @@ internal static class RecordingDeleteStaging
                             {
                                 if (!File.Exists(originalPath))
                                     File.Move(pendingPath, originalPath);
+                                else
+                                    File.Delete(pendingPath);
                             }
                             else
                             {

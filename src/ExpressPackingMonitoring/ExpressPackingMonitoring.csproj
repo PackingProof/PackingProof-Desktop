@@ -279,6 +279,7 @@
     <Compile Include="ViewModels\MainViewModel.Audio.cs" />
     <Compile Include="ViewModels\MainViewModel.Conversion.cs" />
     <Compile Include="ViewModels\MainViewModel.Transfer.cs" />
+    <Compile Include="ViewModels\MainViewModel.Transfer.Cleanup.cs" />
     <Compile Include="UI\TransferManagementWindow.xaml.cs" />
     <Compile Include="UI\TransferManagementWindowViewModel.cs" />
     <Compile Include="UI\AppDialog.cs" />
@@ -352,6 +353,7 @@
     <Compile Include="UI\SettingsWindow.SampleContribution.cs" />
     <Compile Include="UI\SettingsWindow.ZoomGuide.cs" />
     <Compile Include="UI\SettingsWindow.About.cs" />
+    <Compile Include="UI\CameraRecognitionDistanceConverter.cs" />
     <Compile Include="Localization\LocalizedExtension.cs" />
     <Compile Include="UI\SettingsContext.cs" />
     <Compile Include="UI\StorageCapacityEditorPolicy.cs" />

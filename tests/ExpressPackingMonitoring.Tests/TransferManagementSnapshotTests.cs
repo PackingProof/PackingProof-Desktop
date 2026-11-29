@@ -12,6 +12,50 @@ namespace ExpressPackingMonitoring.Tests;
 public sealed class TransferManagementSnapshotTests
 {
     [Fact]
+    public void ManagementRowsUsePhotoFileNameAndSize()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string databasePath = Path.Combine(directory, "videos.db");
+            string photoPath = Path.Combine(directory, "Photo_EVIDENCE.jpg");
+            File.WriteAllBytes(photoPath, new byte[456]);
+            using (var database = new VideoDatabase(databasePath)) { }
+            using (var queue = new RecordingTransferQueueStore(databasePath))
+            {
+                DateTime now = DateTime.UtcNow;
+                Assert.True(queue.EnqueueTransfer(
+                    new TransferQueueItem(
+                        TransferKinds.Photo,
+                        42,
+                        photoPath,
+                        "image/jpeg",
+                        "photo-session",
+                        "host-node",
+                        "http://127.0.0.1:5280",
+                        "{}",
+                        now),
+                    now));
+
+                RecordingTransferManagementData data = queue.GetManagementData(
+                    DateTimeOffset.UtcNow.AddDays(-1),
+                    DateTimeOffset.UtcNow.AddDays(1));
+
+                RecordingTransferManagementTaskRow row =
+                    Assert.IsType<RecordingTransferManagementTaskRow>(
+                        data.NextPendingUpload);
+                Assert.Equal("Photo_EVIDENCE.jpg", row.Identifier);
+                Assert.Equal(456, row.FileSizeBytes);
+            }
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+            SqliteTestPool.ClearPoolFor(directory);
+        }
+    }
+
+    [Fact]
     public void TransferPopup_HidesHealthySummaryAndKeepsPauseActionInFooterModel()
     {
         using var database = new VideoDatabase(":memory:");
@@ -1079,9 +1123,10 @@ public sealed class TransferManagementSnapshotTests
                         SELECT value + 1 FROM seq WHERE value < 100000
                     )
                     INSERT INTO RecordingTransferQueue (
-                        LocalVideoRecordId, LocalFilePath, SourceSessionId, TargetNodeId,
+                        LocalVideoRecordId, TransferKind, LocalRecordId,
+                        LocalFilePath, SourceSessionId, TargetNodeId,
                         TargetAddress, State, CreatedAt, UpdatedAt)
-                    SELECT value, 'video.mp4', 'session-' || value, 'host',
+                    SELECT value, 'video', value, 'video.mp4', 'session-' || value, 'host',
                            'http://127.0.0.1:5280', 'Pending',
                            '2026-01-01 00:00:00', '2026-01-01 00:00:00'
                     FROM seq;";

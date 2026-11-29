@@ -351,10 +351,18 @@ namespace ExpressPackingMonitoring.Data
                     RemoteVideoRecordId INTEGER,
                     CacheDeletedAt TEXT,
                     CreatedAt TEXT NOT NULL,
-                    UpdatedAt TEXT NOT NULL
+                    UpdatedAt TEXT NOT NULL,
+                    MediaKind TEXT NOT NULL DEFAULT 'video',
+                    LocalPhotoRecordId INTEGER NOT NULL DEFAULT 0,
+                    TransferKind TEXT NOT NULL DEFAULT 'video',
+                    LocalRecordId INTEGER NOT NULL DEFAULT 0,
+                    RemoteRecordId INTEGER,
+                    ContentType TEXT NOT NULL DEFAULT '',
+                    MetadataJson TEXT NOT NULL DEFAULT '{}',
+                    ItemCreatedAt TEXT
                 );");
             ExecuteNonQuery("CREATE INDEX IF NOT EXISTS IX_RecordingTransferQueue_State_UpdatedAt ON RecordingTransferQueue(State, UpdatedAt);");
-            ExecuteNonQuery("CREATE UNIQUE INDEX IF NOT EXISTS IX_RecordingTransferQueue_LocalVideoRecordId ON RecordingTransferQueue(LocalVideoRecordId);");
+            ExecuteNonQuery("DROP INDEX IF EXISTS IX_RecordingTransferQueue_LocalVideoRecordId;");
 
             // 本地录像文件清单。录制工位用它做高频容量统计，避免反复递归扫描缓存目录。
             ExecuteNonQuery(@"
@@ -415,6 +423,39 @@ namespace ExpressPackingMonitoring.Data
             EnsureColumnExists("VideoRecords", "LocalDeleteReason", "TEXT DEFAULT ''");
             EnsureColumnExists("RecordingTransferQueue", "NextAttemptAt", "TEXT");
             EnsureColumnExists("RecordingTransferQueue", "CacheDeletedAt", "TEXT");
+            EnsureColumnExists("RecordingTransferQueue", "MediaKind", "TEXT NOT NULL DEFAULT 'video'");
+            EnsureColumnExists("RecordingTransferQueue", "LocalPhotoRecordId", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists("RecordingTransferQueue", "TransferKind", "TEXT NOT NULL DEFAULT 'video'");
+            EnsureColumnExists("RecordingTransferQueue", "LocalRecordId", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumnExists("RecordingTransferQueue", "RemoteRecordId", "INTEGER");
+            EnsureColumnExists("RecordingTransferQueue", "ContentType", "TEXT NOT NULL DEFAULT ''");
+            EnsureColumnExists("RecordingTransferQueue", "MetadataJson", "TEXT NOT NULL DEFAULT '{}'");
+            EnsureColumnExists("RecordingTransferQueue", "ItemCreatedAt", "TEXT");
+            ExecuteNonQuery(@"
+                UPDATE RecordingTransferQueue
+                SET TransferKind = CASE
+                        WHEN MediaKind IN ('photo', 'video') THEN MediaKind
+                        ELSE 'video'
+                    END,
+                    LocalRecordId = CASE
+                        WHEN MediaKind = 'photo' THEN LocalPhotoRecordId
+                        WHEN LocalVideoRecordId > 0 THEN LocalVideoRecordId
+                        ELSE ABS(LocalVideoRecordId)
+                    END,
+                    RemoteRecordId = COALESCE(RemoteRecordId, RemoteVideoRecordId),
+                    ContentType = CASE
+                        WHEN ContentType <> '' THEN ContentType
+                        WHEN MediaKind = 'photo' THEN 'image/jpeg'
+                        ELSE 'video/mp4'
+                    END,
+                    ItemCreatedAt = COALESCE(NULLIF(ItemCreatedAt, ''), CreatedAt)
+                WHERE TransferKind = ''
+                   OR TransferKind = 'video' AND MediaKind = 'photo'
+                   OR LocalRecordId = 0
+                   OR RemoteRecordId IS NULL AND RemoteVideoRecordId IS NOT NULL
+                   OR ContentType = ''
+                   OR ItemCreatedAt IS NULL OR ItemCreatedAt = '';");
+            ExecuteNonQuery("CREATE UNIQUE INDEX IF NOT EXISTS IX_RecordingTransferQueue_TransferIdentity ON RecordingTransferQueue(TransferKind, LocalRecordId);");
             EnsureColumnExists("RecordingExtensionData", "DeliveryId", "TEXT NOT NULL DEFAULT ''");
             EnsureColumnExists("RecordingExtensionData", "Revision", "INTEGER NOT NULL DEFAULT 0");
             EnsureSchemaVersion();

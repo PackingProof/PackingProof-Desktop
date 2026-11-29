@@ -84,6 +84,7 @@
     <Compile Include="..\ExpressPackingMonitoring\Data\MkvConversionTracking.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Data\OrderNumberExportFilter.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Data\PhotoStore.cs" />
+    <Compile Include="..\ExpressPackingMonitoring\Data\TransferFileStore.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Data\RecordingModeFilter.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Data\RecordingTransferQueueStore.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Data\ScanEventStore.cs" />
@@ -193,6 +194,8 @@
     <Compile Include="..\ExpressPackingMonitoring\Services\RecordingTransferFailurePolicy.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Services\RecordingTransferProgressAccumulator.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Services\RecordingTransferService.cs" />
+    <Compile Include="..\ExpressPackingMonitoring\Services\RecordingTransferService.Photos.cs" />
+    <Compile Include="..\ExpressPackingMonitoring\Services\RecordingTransferService.Files.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Services\TransferManagementSnapshotService.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Services\RecordingWorkstationCachePolicy.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Services\RemoteFileProbe.cs" />
@@ -218,6 +221,8 @@
     <Compile Include="..\ExpressPackingMonitoring\Services\VideoFolderImportService.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Services\VideoLifecycleCoordinator.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Services\WebServer.PhotoMobile.cs" />
+    <Compile Include="..\ExpressPackingMonitoring\Services\WebServer.Media.cs" />
+    <Compile Include="..\ExpressPackingMonitoring\Services\WebServer.MobileBackupReceipts.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Services\WebServer.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Services\WebFeatureGate.cs" />
     <Compile Include="..\ExpressPackingMonitoring\Services\WebBrandIdentity.cs" />

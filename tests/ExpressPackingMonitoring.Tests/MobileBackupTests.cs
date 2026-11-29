@@ -369,7 +369,8 @@ public sealed class MobileBackupTests
         int port = GetFreeTcpPort();
         try
         {
-            using var database = new VideoDatabase(Path.Combine(directory, "videos.db"));
+            string databasePath = Path.Combine(directory, "videos.db");
+            using var database = new VideoDatabase(databasePath);
             using var server = new WebServer(
                 database,
                 port,
@@ -1316,7 +1317,10 @@ public sealed class MobileBackupTests
         int port = GetFreeTcpPort();
         try
         {
-            using var database = new VideoDatabase(Path.Combine(directory, "videos.db"));
+            string databasePath = Path.Combine(directory, "videos.db");
+            using var database = new VideoDatabase(databasePath);
+            var photoStore = new PhotoStore(databasePath);
+            var transferFileStore = new TransferFileStore(databasePath);
             string pcVideoPath = Path.Combine(directory, "pc-recording.mp4");
             await File.WriteAllBytesAsync(
                 pcVideoPath,
@@ -1339,7 +1343,9 @@ public sealed class MobileBackupTests
                 mobileBackupComputerName: "打包电脑",
                 mobileBackupStateDirectory: Path.Combine(directory, "state"),
                 mobileBackupRecordingRootResolver: () => Path.Combine(directory, "recordings"),
-                backupDeviceEnrollmentApprover: _ => BackupDeviceEnrollmentApprovalDecision.Approved);
+                backupDeviceEnrollmentApprover: _ => BackupDeviceEnrollmentApprovalDecision.Approved,
+                photoStore: photoStore,
+                transferFileStore: transferFileStore);
             server.Start();
             using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
             CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -1375,6 +1381,13 @@ public sealed class MobileBackupTests
             Assert.Equal("host", capabilityJson.RootElement.GetProperty("features").GetProperty("libraryScope").GetString());
             Assert.True(capabilityJson.RootElement.GetProperty("features").GetProperty("deviceVideoClipping").GetBoolean());
             Assert.True(capabilityJson.RootElement.GetProperty("features").GetProperty("uploadVideoCodec").GetBoolean());
+            Assert.True(capabilityJson.RootElement.GetProperty("features").GetProperty("uploadPhotos").GetBoolean());
+            Assert.True(capabilityJson.RootElement.GetProperty("features").GetProperty("uploadFiles").GetBoolean());
+            Assert.Contains(
+                capabilityJson.RootElement.GetProperty("supportedFormats")
+                    .EnumerateArray()
+                    .Select(item => item.GetString()),
+                item => item == "image/jpeg");
             Assert.Equal(4 * 1024 * 1024, capabilityJson.RootElement.GetProperty("maxChunkBytes").GetInt32());
 
             byte[] file = TestMediaAssets.TinyValidMp4;
@@ -1410,6 +1423,183 @@ public sealed class MobileBackupTests
             Assert.Equal("verified", completeJson.RootElement.GetProperty("status").GetString());
             Assert.True(completeJson.RootElement.GetProperty("recordId").GetInt64() > 0);
             Assert.False(completeJson.RootElement.TryGetProperty("recordIds", out _));
+
+            byte[] photoFile = [0xFF, 0xD8, 0xFF, 0xE0, 4, 5, 6, 0xFF, 0xD9];
+            string photoSha = Sha256(photoFile);
+            byte[] photoCreateBody = JsonSerializer.SerializeToUtf8Bytes(
+                new MobileBackupCreateRequest
+                {
+                    FileSha256 = photoSha,
+                    TotalBytes = photoFile.Length,
+                    MimeType = "image/jpeg"
+                });
+            using HttpResponseMessage photoCreate = await SendSignedAsync(
+                client,
+                HttpMethod.Post,
+                "/api/mobile-backup/uploads",
+                deviceId,
+                deviceToken,
+                photoCreateBody,
+                cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, photoCreate.StatusCode);
+            using var photoChunk = new HttpRequestMessage(
+                HttpMethod.Put,
+                $"/api/mobile-backup/uploads/{photoSha}/chunks")
+            {
+                Content = new ByteArrayContent(photoFile)
+            };
+            photoChunk.Content.Headers.TryAddWithoutValidation(
+                "Content-Range",
+                $"bytes 0-{photoFile.Length - 1}/{photoFile.Length}");
+            photoChunk.Headers.Add("X-Chunk-SHA256", photoSha);
+            AddSignedHeaders(
+                photoChunk,
+                deviceId,
+                deviceToken,
+                photoFile);
+            using HttpResponseMessage photoChunkResponse =
+                await client.SendAsync(photoChunk, cancellationToken);
+            Assert.Equal(
+                HttpStatusCode.OK,
+                photoChunkResponse.StatusCode);
+            byte[] photoCompleteBody = JsonSerializer.SerializeToUtf8Bytes(
+                new MobileBackupCompleteRequest
+                {
+                    FileSha256 = photoSha,
+                    SourceDeviceId = deviceId,
+                    SourceDeviceName = "测试手机",
+                    SourceDeviceKind = "mobile",
+                    MediaKind = MobileBackupMediaKinds.Photo,
+                    Photo = new MobileBackupPhotoRequest
+                    {
+                        Id = "http-photo-session",
+                        TrackingNumber = "PHOTO-HTTP",
+                        CreatedAt = DateTimeOffset.Now,
+                        Mode = "shipping",
+                        Width = 1920,
+                        Height = 1080
+                    },
+                    Sessions = []
+                });
+            using HttpResponseMessage photoComplete = await SendSignedAsync(
+                client,
+                HttpMethod.Post,
+                $"/api/mobile-backup/uploads/{photoSha}/complete",
+                deviceId,
+                deviceToken,
+                photoCompleteBody,
+                cancellationToken);
+            string photoCompleteText = await photoComplete.Content
+                .ReadAsStringAsync(cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, photoComplete.StatusCode);
+            using JsonDocument photoCompleteJson =
+                JsonDocument.Parse(photoCompleteText);
+            Assert.Equal(
+                "photo",
+                photoCompleteJson.RootElement
+                    .GetProperty("mediaKind")
+                    .GetString());
+            long remotePhotoId = photoCompleteJson.RootElement
+                .GetProperty("recordId")
+                .GetInt64();
+            Assert.True(remotePhotoId > 0);
+            PhotoRecord hostPhoto = Assert.Single(
+                photoStore.QueryPage(
+                    "PHOTO-HTTP",
+                    0,
+                    10).Items);
+            Assert.Equal(remotePhotoId, hostPhoto.Id);
+            Assert.Equal(photoSha, hostPhoto.ContentSha256);
+
+            byte[] genericFile =
+                [0x50, 0x4B, 0x03, 0x04, 7, 8, 9, 10];
+            string genericFileSha = Sha256(genericFile);
+            byte[] genericCreateBody = JsonSerializer.SerializeToUtf8Bytes(
+                new MobileBackupCreateRequest
+                {
+                    FileSha256 = genericFileSha,
+                    TotalBytes = genericFile.Length,
+                    MimeType = "application/zip",
+                    TransferKind = "app-update"
+                });
+            using HttpResponseMessage genericCreate = await SendSignedAsync(
+                client,
+                HttpMethod.Post,
+                "/api/mobile-backup/uploads",
+                deviceId,
+                deviceToken,
+                genericCreateBody,
+                cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, genericCreate.StatusCode);
+            using var genericChunk = new HttpRequestMessage(
+                HttpMethod.Put,
+                $"/api/mobile-backup/uploads/{genericFileSha}/chunks")
+            {
+                Content = new ByteArrayContent(genericFile)
+            };
+            genericChunk.Content.Headers.TryAddWithoutValidation(
+                "Content-Range",
+                $"bytes 0-{genericFile.Length - 1}/{genericFile.Length}");
+            genericChunk.Headers.Add("X-Chunk-SHA256", genericFileSha);
+            AddSignedHeaders(
+                genericChunk,
+                deviceId,
+                deviceToken,
+                genericFile);
+            using HttpResponseMessage genericChunkResponse =
+                await client.SendAsync(genericChunk, cancellationToken);
+            Assert.Equal(
+                HttpStatusCode.OK,
+                genericChunkResponse.StatusCode);
+            const string genericMetadata =
+                """{"version":"0.0.80","channel":"stable"}""";
+            byte[] genericCompleteBody = JsonSerializer.SerializeToUtf8Bytes(
+                new MobileBackupCompleteRequest
+                {
+                    FileSha256 = genericFileSha,
+                    SourceDeviceId = deviceId,
+                    SourceDeviceName = "测试主机",
+                    SourceDeviceKind = "pc",
+                    MediaKind = "app-update",
+                    File = new MobileBackupFileRequest
+                    {
+                        Id = "http-update-job",
+                        FileName = "client-update.zip",
+                        CreatedAt = DateTimeOffset.Now,
+                        ContentType = "application/zip",
+                        MetadataJson = genericMetadata
+                    },
+                    Sessions = []
+                });
+            using HttpResponseMessage genericComplete =
+                await SendSignedAsync(
+                    client,
+                    HttpMethod.Post,
+                    $"/api/mobile-backup/uploads/{genericFileSha}/complete",
+                    deviceId,
+                    deviceToken,
+                    genericCompleteBody,
+                    cancellationToken);
+            string genericCompleteText = await genericComplete.Content
+                .ReadAsStringAsync(cancellationToken);
+            Assert.Equal(
+                HttpStatusCode.OK,
+                genericComplete.StatusCode);
+            using JsonDocument genericCompleteJson =
+                JsonDocument.Parse(genericCompleteText);
+            Assert.Equal(
+                "app-update",
+                genericCompleteJson.RootElement
+                    .GetProperty("mediaKind")
+                    .GetString());
+            TransferFileRecord? receivedFile =
+                transferFileStore.GetBySourceSession(
+                    deviceId,
+                    "http-update-job");
+            Assert.NotNull(receivedFile);
+            Assert.Equal("app-update", receivedFile!.TransferKind);
+            Assert.Equal(genericMetadata, receivedFile.MetadataJson);
+            Assert.True(File.Exists(receivedFile.FilePath));
 
             using HttpResponseMessage videos = await SendSignedAsync(
                 client, HttpMethod.Get, "/api/mobile-backup/videos?size=50", deviceId, deviceToken, [], cancellationToken);
@@ -1889,6 +2079,517 @@ public sealed class MobileBackupTests
     }
 
     [Fact]
+    public void PhotoUploadIsVerifiedAndLinkedAfterItsRecording()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string stateDirectory = Path.Combine(directory, "state");
+            string storageRoot = Path.Combine(directory, "recordings");
+            string databasePath = Path.Combine(directory, "videos.db");
+            string videoPath = Path.Combine(storageRoot, "video.mp4");
+            Directory.CreateDirectory(storageRoot);
+            File.WriteAllBytes(videoPath, [1, 2, 3]);
+
+            using var database = new VideoDatabase(databasePath);
+            long recordingId = database.InsertMobileBackupRecord(
+                "PHOTO-TRACK",
+                videoPath,
+                new FileInfo(videoPath).Length,
+                new DateTime(2026, 7, 19, 10, 0, 0),
+                5,
+                "pc-node-photo",
+                "照片测试工位",
+                "recording-session-photo",
+                new string('a', 64),
+                sourceDeviceKind: "pc");
+            var photoStore = new PhotoStore(databasePath);
+            var service = new MobileBackupService(
+                database,
+                stateDirectory,
+                () => storageRoot,
+                photoStore: photoStore);
+            byte[] photoBytes = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 0xFF, 0xD9];
+            string photoSha = Sha256(photoBytes);
+
+            service.CreateOrResume(
+                new MobileBackupCreateRequest
+                {
+                    FileSha256 = photoSha,
+                    TotalBytes = photoBytes.Length,
+                    MimeType = "image/jpeg"
+                },
+                "pc-node-photo");
+            service.AppendChunk(
+                photoSha,
+                0,
+                photoBytes.Length - 1,
+                photoBytes.Length,
+                photoBytes,
+                photoSha);
+            MobileBackupCompleteResult completed = service.Complete(
+                photoSha,
+                PhotoCompleteRequest(
+                    photoSha,
+                    "photo-session-1",
+                    recordingSessionId: "recording-session-photo"));
+
+            Assert.Equal("verified", completed.Status);
+            Assert.Equal(MobileBackupMediaKinds.Photo, completed.MediaKind);
+            Assert.Equal("photo-session-1", completed.SourceSessionId);
+            PhotoRecord? savedPhoto = photoStore.GetBySourceSession(
+                "pc-node-photo",
+                "photo-session-1");
+            Assert.NotNull(savedPhoto);
+            PhotoRecord saved = savedPhoto!;
+            Assert.Equal(completed.RecordId, saved.Id);
+            Assert.Equal(recordingId, saved.RecordingRecordId);
+            Assert.Equal(photoSha, saved.ContentSha256);
+            Assert.True(File.Exists(saved.FilePath));
+            Assert.Contains(
+                Path.Combine("PCUpload", "pc-node-photo"),
+                saved.FilePath,
+                StringComparison.OrdinalIgnoreCase);
+
+            MobileBackupCompleteResult repeated = service.Complete(
+                photoSha,
+                PhotoCompleteRequest(
+                    photoSha,
+                    "photo-session-1",
+                    recordingSessionId: "recording-session-photo"));
+            Assert.True(repeated.AlreadyCompleted);
+            Assert.Equal(saved.Id, repeated.RecordId);
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public void PhotoUploadRejectsBindingToDeletedRecording()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string stateDirectory = Path.Combine(directory, "state");
+            string storageRoot = Path.Combine(directory, "recordings");
+            string databasePath = Path.Combine(directory, "videos.db");
+            string videoPath = Path.Combine(storageRoot, "video.mp4");
+            Directory.CreateDirectory(storageRoot);
+            File.WriteAllBytes(videoPath, [1, 2, 3]);
+
+            using var database = new VideoDatabase(databasePath);
+            long recordingId = database.InsertMobileBackupRecord(
+                "PHOTO-DELETED",
+                videoPath,
+                new FileInfo(videoPath).Length,
+                new DateTime(2026, 7, 19, 10, 0, 0),
+                5,
+                "pc-node-photo",
+                "照片测试工位",
+                "recording-session-deleted",
+                new string('b', 64),
+                sourceDeviceKind: "pc");
+            Assert.True(database.MarkRecordDeletedById(
+                recordingId,
+                "deleted before photo"));
+
+            var photoStore = new PhotoStore(databasePath);
+            var service = new MobileBackupService(
+                database,
+                stateDirectory,
+                () => storageRoot,
+                photoStore: photoStore);
+            byte[] photoBytes = [0xFF, 0xD8, 0xFF, 0xE0, 4, 5, 6, 0xFF, 0xD9];
+            string photoSha = Sha256(photoBytes);
+            service.CreateOrResume(
+                new MobileBackupCreateRequest
+                {
+                    FileSha256 = photoSha,
+                    TotalBytes = photoBytes.Length,
+                    MimeType = "image/jpeg"
+                },
+                "pc-node-photo");
+            service.AppendChunk(
+                photoSha,
+                0,
+                photoBytes.Length - 1,
+                photoBytes.Length,
+                photoBytes,
+                photoSha);
+
+            MobileBackupValidationException error =
+                Assert.Throws<MobileBackupValidationException>(() =>
+                    service.Complete(
+                        photoSha,
+                        PhotoCompleteRequest(
+                            photoSha,
+                            "photo-session-deleted",
+                            recordingSessionId: "recording-session-deleted")));
+
+            Assert.Equal("recording_session_unavailable", error.ErrorCode);
+            Assert.Null(photoStore.GetBySourceSession(
+                "pc-node-photo",
+                "photo-session-deleted"));
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public async Task PhotoValidationFailureKeepsAnotherRecordsSharedFile()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string stateDirectory = Path.Combine(directory, "state");
+            string storageRoot = Path.Combine(directory, "recordings");
+            string databasePath = Path.Combine(directory, "videos.db");
+            string videoPath = Path.Combine(storageRoot, "video.mp4");
+            Directory.CreateDirectory(storageRoot);
+            File.WriteAllBytes(videoPath, [1, 2, 3]);
+
+            using var database = new VideoDatabase(databasePath);
+            long recordingId = database.InsertMobileBackupRecord(
+                "PHOTO-SHARED",
+                videoPath,
+                new FileInfo(videoPath).Length,
+                new DateTime(2026, 7, 19, 10, 0, 0),
+                5,
+                "pc-node-photo",
+                "照片测试工位",
+                "recording-session-shared",
+                new string('d', 64),
+                sourceDeviceKind: "pc");
+            var photoStore = new PhotoStore(databasePath);
+            byte[] photoBytes = [0xFF, 0xD8, 0xFF, 0xE0, 7, 8, 9, 0xFF, 0xD9];
+            string photoSha = Sha256(photoBytes);
+            DateTime createdAt = new(2026, 7, 19, 10, 0, 3);
+            string sharedPath = ArchivePathBuilder.BuildExternalPhotoPath(
+                storageRoot,
+                "pc",
+                "pc-node-photo",
+                createdAt,
+                "PHOTO-TRACK",
+                "shipping");
+            Directory.CreateDirectory(Path.GetDirectoryName(sharedPath)!);
+            File.WriteAllBytes(sharedPath, photoBytes);
+            PhotoRecord existing = photoStore.Add(
+                "PHOTO-TRACK",
+                "发货",
+                sharedPath,
+                "pc-node-photo",
+                "照片测试工位",
+                1920,
+                1080,
+                photoBytes.Length,
+                new DateTimeOffset(createdAt, TimeSpan.FromHours(8)),
+                contentSha256: photoSha,
+                sourceSessionId: "photo-session-a");
+
+            var service = new MobileBackupService(
+                database,
+                stateDirectory,
+                () => storageRoot,
+                photoStore: photoStore);
+            service.CreateOrResume(
+                new MobileBackupCreateRequest
+                {
+                    FileSha256 = photoSha,
+                    TotalBytes = photoBytes.Length,
+                    MimeType = "image/jpeg"
+                },
+                "pc-node-photo");
+            service.AppendChunk(
+                photoSha,
+                0,
+                photoBytes.Length - 1,
+                photoBytes.Length,
+                photoBytes,
+                photoSha);
+
+            IDisposable lease = Assert.IsAssignableFrom<IDisposable>(
+                VideoLifecycleCoordinator.TryEnter(recordingId, TimeSpan.Zero));
+            Task completion = Task.Run(
+                () =>
+                {
+                    Assert.Throws<MobileBackupValidationException>(() =>
+                        service.Complete(
+                            photoSha,
+                            PhotoCompleteRequest(
+                                photoSha,
+                                "photo-session-b",
+                                recordingSessionId: "recording-session-shared")));
+                },
+                TestContext.Current.CancellationToken);
+
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            Assert.True(database.MarkRecordDeletedById(
+                recordingId,
+                "deleted during photo completion"));
+            lease.Dispose();
+            await completion.WaitAsync(
+                TimeSpan.FromSeconds(5),
+                TestContext.Current.CancellationToken);
+
+            Assert.True(File.Exists(sharedPath));
+            Assert.NotNull(photoStore.Get(existing.Id));
+            Assert.Null(photoStore.GetBySourceSession(
+                "pc-node-photo",
+                "photo-session-b"));
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public async Task PhotoResumeValidationFailureKeepsLegacyRecordFile()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string stateDirectory = Path.Combine(directory, "state");
+            string storageRoot = Path.Combine(directory, "recordings");
+            string databasePath = Path.Combine(directory, "videos.db");
+            string videoPath = Path.Combine(storageRoot, "video.mp4");
+            Directory.CreateDirectory(storageRoot);
+            File.WriteAllBytes(videoPath, [1, 2, 3]);
+
+            using var database = new VideoDatabase(databasePath);
+            long recordingId = database.InsertMobileBackupRecord(
+                "PHOTO-RESUME-SHARED",
+                videoPath,
+                new FileInfo(videoPath).Length,
+                new DateTime(2026, 7, 19, 10, 0, 0),
+                5,
+                "pc-node-photo",
+                "照片测试工位",
+                "recording-session-resume-shared",
+                new string('e', 64),
+                sourceDeviceKind: "pc");
+            var photoStore = new PhotoStore(databasePath);
+            byte[] photoBytes = [0xFF, 0xD8, 0xFF, 0xE0, 10, 11, 12, 0xFF, 0xD9];
+            string photoSha = Sha256(photoBytes);
+            DateTime createdAt = new(2026, 7, 19, 10, 0, 3);
+            string sharedPath = ArchivePathBuilder.BuildExternalPhotoPath(
+                storageRoot,
+                "pc",
+                "pc-node-photo",
+                createdAt,
+                "PHOTO-TRACK",
+                "shipping");
+            Directory.CreateDirectory(Path.GetDirectoryName(sharedPath)!);
+            File.WriteAllBytes(sharedPath, photoBytes);
+            PhotoRecord legacy = photoStore.Add(
+                "PHOTO-TRACK",
+                "发货",
+                sharedPath,
+                "pc-node-photo",
+                "照片测试工位",
+                1920,
+                1080,
+                photoBytes.Length,
+                new DateTimeOffset(createdAt, TimeSpan.FromHours(8)),
+                sourceSessionId: "legacy-photo-without-sha");
+
+            var service = new MobileBackupService(
+                database,
+                stateDirectory,
+                () => storageRoot,
+                photoStore: photoStore);
+            service.CreateOrResume(
+                new MobileBackupCreateRequest
+                {
+                    FileSha256 = photoSha,
+                    TotalBytes = photoBytes.Length,
+                    MimeType = "image/jpeg"
+                },
+                "pc-node-photo");
+            service.AppendChunk(
+                photoSha,
+                0,
+                photoBytes.Length - 1,
+                photoBytes.Length,
+                photoBytes,
+                photoSha);
+            MobileBackupCompleteRequest retryRequest = PhotoCompleteRequest(
+                photoSha,
+                "photo-session-resume",
+                recordingSessionId: "recording-session-resume-shared");
+
+            Assert.Throws<SqliteException>(() =>
+                service.Complete(photoSha, retryRequest));
+            Assert.True(File.Exists(sharedPath));
+
+            IDisposable lease = Assert.IsAssignableFrom<IDisposable>(
+                VideoLifecycleCoordinator.TryEnter(recordingId, TimeSpan.Zero));
+            Task completion = Task.Run(
+                () =>
+                {
+                    Assert.Throws<MobileBackupValidationException>(() =>
+                        service.Complete(photoSha, retryRequest));
+                },
+                TestContext.Current.CancellationToken);
+
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            Assert.True(database.MarkRecordDeletedById(
+                recordingId,
+                "deleted during resumed photo completion"));
+            lease.Dispose();
+            await completion.WaitAsync(
+                TimeSpan.FromSeconds(5),
+                TestContext.Current.CancellationToken);
+
+            Assert.True(File.Exists(sharedPath));
+            Assert.NotNull(photoStore.Get(legacy.Id));
+            Assert.Null(photoStore.GetBySourceSession(
+                "pc-node-photo",
+                "photo-session-resume"));
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public void PhotoUploadMarksConfiguredArchiveAsPending()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string stateDirectory = Path.Combine(directory, "state");
+            string storageRoot = Path.Combine(directory, "recordings");
+            string archiveRoot = Path.Combine(directory, "archive");
+            string databasePath = Path.Combine(directory, "videos.db");
+            using var database = new VideoDatabase(databasePath);
+            var photoStore = new PhotoStore(databasePath);
+            int archiveRequests = 0;
+            var service = new MobileBackupService(
+                database,
+                stateDirectory,
+                () => storageRoot,
+                archiveTargetResolver: () => archiveRoot,
+                archivePendingCallback: () => archiveRequests++,
+                photoStore: photoStore);
+            byte[] photoBytes = [0xFF, 0xD8, 0xFF, 0xE0, 7, 8, 9, 0xFF, 0xD9];
+            string photoSha = Sha256(photoBytes);
+            service.CreateOrResume(
+                new MobileBackupCreateRequest
+                {
+                    FileSha256 = photoSha,
+                    TotalBytes = photoBytes.Length,
+                    MimeType = "image/jpeg"
+                },
+                "pc-node-photo");
+            service.AppendChunk(
+                photoSha,
+                0,
+                photoBytes.Length - 1,
+                photoBytes.Length,
+                photoBytes,
+                photoSha);
+            MobileBackupCompleteResult completed = service.Complete(
+                photoSha,
+                PhotoCompleteRequest(
+                    photoSha,
+                    "photo-session-archive"));
+
+            PhotoRecord saved = Assert.IsType<PhotoRecord>(
+                photoStore.GetBySourceSession(
+                    "pc-node-photo",
+                    "photo-session-archive"));
+            Assert.Equal(completed.RecordId, saved.Id);
+            Assert.Equal("Pending", saved.ArchiveStatus);
+            Assert.Equal(1, archiveRequests);
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public void GenericFileUploadStoresArbitraryKindContentAndMetadata()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            string databasePath = Path.Combine(directory, "videos.db");
+            string storageRoot = Path.Combine(directory, "storage");
+            using var database = new VideoDatabase(databasePath);
+            var fileStore = new TransferFileStore(databasePath);
+            var service = new MobileBackupService(
+                database,
+                Path.Combine(directory, "state"),
+                () => storageRoot,
+                transferFileStore: fileStore);
+            byte[] file = [0x50, 0x4B, 0x03, 0x04, 1, 2, 3];
+            string sha = Sha256(file);
+
+            service.CreateOrResume(
+                new MobileBackupCreateRequest
+                {
+                    FileSha256 = sha,
+                    TotalBytes = file.Length,
+                    MimeType = "application/zip",
+                    TransferKind = "app-update"
+                },
+                "host-node");
+            service.AppendChunk(
+                sha,
+                0,
+                file.Length - 1,
+                file.Length,
+                file,
+                sha);
+            const string metadata =
+                """{"version":"0.0.80","channel":"stable","purpose":"client-update"}""";
+            MobileBackupCompleteResult completed = service.Complete(
+                sha,
+                new MobileBackupCompleteRequest
+                {
+                    FileSha256 = sha,
+                    SourceDeviceId = "host-node",
+                    SourceDeviceName = "更新主机",
+                    SourceDeviceKind = "pc",
+                    MediaKind = "app-update",
+                    File = new MobileBackupFileRequest
+                    {
+                        Id = "update-job-1",
+                        FileName = "client-update.zip",
+                        CreatedAt = DateTimeOffset.Now,
+                        ContentType = "application/zip",
+                        MetadataJson = metadata
+                    },
+                    Sessions = []
+                });
+
+            Assert.Equal("verified", completed.Status);
+            Assert.Equal("app-update", completed.MediaKind);
+            TransferFileRecord? record = fileStore.GetBySourceSession(
+                "host-node",
+                "update-job-1");
+            Assert.NotNull(record);
+            Assert.Equal(completed.RecordId, record!.Id);
+            Assert.Equal("app-update", record.TransferKind);
+            Assert.Equal("application/zip", record.ContentType);
+            Assert.Equal(metadata, record.MetadataJson);
+            Assert.True(File.Exists(record.FilePath));
+            Assert.Equal("client-update.zip", record.FileName);
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
     public void UploadRejectedWhenStorageUnavailableWithoutWritingStagingToSystemDisk()
     {
         string directory = CreateTempDirectory();
@@ -2054,6 +2755,37 @@ public sealed class MobileBackupTests
 
     private static MobileBackupCreateRequest CreateRequest(string sha, long length) =>
         new() { FileSha256 = sha, TotalBytes = length, MimeType = "video/mp4" };
+
+    private static MobileBackupCompleteRequest PhotoCompleteRequest(
+        string sha,
+        string photoId,
+        string recordingSessionId = "") =>
+        new()
+        {
+            FileSha256 = sha,
+            SourceDeviceId = "pc-node-photo",
+            SourceDeviceName = "照片测试工位",
+            SourceDeviceKind = "pc",
+            MediaKind = MobileBackupMediaKinds.Photo,
+            Photo = new MobileBackupPhotoRequest
+            {
+                Id = photoId,
+                TrackingNumber = "PHOTO-TRACK",
+                CreatedAt = new DateTimeOffset(
+                    2026,
+                    7,
+                    19,
+                    10,
+                    0,
+                    3,
+                    TimeSpan.FromHours(8)),
+                Mode = "shipping",
+                Width = 1920,
+                Height = 1080,
+                RecordingSessionId = recordingSessionId
+            },
+            Sessions = []
+        };
 
     private static long InsertSharedRecord(
         VideoDatabase database,

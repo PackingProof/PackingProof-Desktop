@@ -58,6 +58,26 @@ internal static class VideoLifecycleCoordinator
         }
     }
 
+    public static IDisposable? TryEnter(long recordId, TimeSpan timeout)
+    {
+        Entry entry;
+        lock (Sync)
+        {
+            if (!Entries.TryGetValue(recordId, out entry!))
+            {
+                entry = new Entry();
+                Entries[recordId] = entry;
+            }
+            entry.RefCount++;
+        }
+
+        if (entry.Semaphore.Wait(timeout))
+            return new Lease(recordId, entry);
+
+        ReleaseReference(recordId, entry);
+        return null;
+    }
+
     private static void ReleaseReference(long recordId, Entry entry)
     {
         lock (Sync)

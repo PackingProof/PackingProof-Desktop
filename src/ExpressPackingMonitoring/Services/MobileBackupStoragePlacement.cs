@@ -239,8 +239,10 @@ internal sealed class MobileBackupStoragePlacement
         long receivedBytes)
     {
         var candidates = new List<UploadRootCandidate>();
-        foreach (string root in ResolveRoots())
+        string[] roots = ResolveRoots().ToArray();
+        for (int configuredOrder = 0; configuredOrder < roots.Length; configuredOrder++)
         {
+            string root = roots[configuredOrder];
             if (_storageVolumeProbe(root) is not StorageVolumeInfo volume)
                 continue;
             string volumeKey = VolumeKey(volume);
@@ -253,15 +255,16 @@ internal sealed class MobileBackupStoragePlacement
             long usableBytes = Math.Max(0, rawUsableBytes - reservedBytes);
             HostUploadStorageWriteLoad load =
                 _storageAdmission.GetWriteLoad(physicalDiskKey, root);
-            double pressure = (load.ActiveWrites + load.WaitingWriters + 1d)
-                / Math.Max(1, load.ConcurrencyLimit);
             candidates.Add(new UploadRootCandidate(
                 root,
                 volumeKey,
                 physicalDiskKey,
                 usableBytes,
                 rawUsableBytes,
-                pressure));
+                configuredOrder,
+                load.ActiveWrites < load.ConcurrencyLimit
+                && load.WaitingWriters == 0
+                && load.ReservedUploads < load.ConcurrencyLimit));
         }
 
         Exception? lastUnavailable = null;
@@ -277,37 +280,20 @@ internal sealed class MobileBackupStoragePlacement
         var orderedGroups = candidates
             .GroupBy(item => item.PhysicalDiskKey, StringComparer.OrdinalIgnoreCase)
             .Select(group =>
-            {
-                long reservedOnDisk = group
-                    .Sum(item => _storageAdmission.GetReservedBytes(item.VolumeKey));
-                long rawCapacity = group.Sum(item => item.RawUsableBytes);
-                return new
+                new
                 {
                     Candidates = group
-                        .OrderByDescending(item => item.UsableBytes)
-                        .ThenBy(item => item.Root, StringComparer.OrdinalIgnoreCase),
-                    Pressure = group.Min(item => item.Pressure),
-                    RemainingBytes = Math.Max(0, rawCapacity - reservedOnDisk),
-                    ReservedRatio = rawCapacity <= 0
-                        ? 1
-                        : reservedOnDisk / (double)rawCapacity,
-                    PhysicalDiskKey = group.Key
-                };
-            })
-            .OrderBy(group => group.Pressure)
-            .ThenBy(group => group.ReservedRatio)
-            .ThenByDescending(group => group.RemainingBytes)
-            .ThenBy(group => group.PhysicalDiskKey, StringComparer.OrdinalIgnoreCase);
+                        .OrderBy(item => item.ConfiguredOrder)
+                        .ToArray(),
+                    FirstConfiguredOrder = group.Min(item => item.ConfiguredOrder),
+                    HasWriteCapacity = group.Any(item => item.HasWriteCapacity)
+                })
+            .OrderByDescending(group => group.HasWriteCapacity)
+            .ThenBy(group => group.FirstConfiguredOrder)
+            .ToArray();
 
         IEnumerable<UploadRootCandidate> candidateOrder = orderedGroups
-            .Select(group => group.Candidates.FirstOrDefault(
-                item => item.UsableBytes > 0))
-            .Where(item => item != null)
-            .Cast<UploadRootCandidate>()
-            .Concat(orderedGroups
-                .SelectMany(group => group.Candidates.Skip(1))
-                .OrderByDescending(item => item.UsableBytes)
-                .ThenBy(item => item.Root, StringComparer.OrdinalIgnoreCase));
+            .SelectMany(group => group.Candidates);
         foreach (UploadRootCandidate candidate in candidateOrder)
         {
             if (candidate.UsableBytes <= 0)
@@ -473,4 +459,5 @@ internal sealed record UploadRootCandidate(
     string PhysicalDiskKey,
     long UsableBytes,
     long RawUsableBytes,
-    double Pressure);
+    int ConfiguredOrder,
+    bool HasWriteCapacity);

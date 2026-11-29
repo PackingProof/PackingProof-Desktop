@@ -1180,13 +1180,13 @@ public sealed class DeploymentStartupTests
         Assert.Contains("_userscriptSetupStatusText = \"未配置订单联动\"", mainSource, StringComparison.Ordinal);
         Assert.Contains("_boundHostOnlineStatusText = \"检查中\"", transferSource, StringComparison.Ordinal);
         Assert.Contains("heartbeat.Online ? \"在线\" : \"离线\"", transferSource, StringComparison.Ordinal);
-        Assert.Contains("recentlyUploaded ? \"最近录像已上传\" : \"暂无待上传录像\"", transferSource, StringComparison.Ordinal);
+        Assert.Contains("AppLanguage.Get(recentlyUploaded", transferSource, StringComparison.Ordinal);
         Assert.Contains(
-            "$\"{totalCount} 个录像已保存在本机，联网后自动上传{stoppedSuffix}\"",
+            "\"{0} 个上传任务已保存在本机，联网后自动上传{1}\"",
             transferSource,
             StringComparison.Ordinal);
         Assert.Contains(
-            "个录像已停止上传，请查看失败原因后重试",
+            "\"{0} 个上传任务已停止上传，请查看失败原因后重试\"",
             transferSource,
             StringComparison.Ordinal);
         Assert.Contains(

@@ -27,6 +27,8 @@ internal sealed class MobileBackupService
     };
 
     private readonly VideoDatabase _database;
+    private readonly PhotoStore? _photoStore;
+    private readonly TransferFileStore? _transferFileStore;
     private readonly string _stateDirectory;
     private readonly Func<string, OrderInfo?> _orderInfoResolver;
     private readonly Func<string?>? _archiveTargetResolver;
@@ -60,9 +62,13 @@ internal sealed class MobileBackupService
         Action? archivePendingCallback = null,
         HostUploadStorageAdmissionController? storageAdmission = null,
         Func<string, StorageVolumeInfo?>? storageVolumeProbe = null,
-        Func<IReadOnlyList<string>>? recordingRootsResolver = null)
+        Func<IReadOnlyList<string>>? recordingRootsResolver = null,
+        PhotoStore? photoStore = null,
+        TransferFileStore? transferFileStore = null)
     {
         _database = database ?? throw new ArgumentNullException(nameof(database));
+        _photoStore = photoStore;
+        _transferFileStore = transferFileStore;
         _stateDirectory = string.IsNullOrWhiteSpace(stateDirectory)
             ? throw new ArgumentException("上传状态目录不能为空", nameof(stateDirectory))
             : Path.GetFullPath(stateDirectory);
@@ -93,13 +99,19 @@ internal sealed class MobileBackupService
     {
         ArgumentNullException.ThrowIfNull(request);
         string sha256 = NormalizeSha256(request.FileSha256);
+        string transferKind = NormalizeTransferKind(
+            request.TransferKind,
+            request.MimeType);
         ValidateTotalBytes(request.TotalBytes);
-        ValidateMimeType(request.MimeType);
+        ValidateMimeType(transferKind, request.MimeType);
         string uploadId = sha256;
 
         lock (GetUploadLock(uploadId))
         {
-            VideoRecord? existing = _database.GetVideoByContentSha256(sha256);
+            VideoRecord? existing =
+                transferKind == TransferKinds.Video
+                    ? _database.GetVideoByContentSha256(sha256)
+                    : null;
             if (existing != null && File.Exists(existing.FilePath))
             {
                 long existingLength = new FileInfo(existing.FilePath).Length;
@@ -116,7 +128,11 @@ internal sealed class MobileBackupService
             {
                 if (!string.Equals(state.FileSha256, sha256, StringComparison.OrdinalIgnoreCase)
                     || state.TotalBytes != request.TotalBytes
-                    || !string.Equals(state.MimeType, request.MimeType, StringComparison.OrdinalIgnoreCase))
+                    || !string.Equals(state.MimeType, request.MimeType, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(
+                        NormalizeTransferKind(state.TransferKind, state.MimeType),
+                        transferKind,
+                        StringComparison.Ordinal))
                 {
                     throw new MobileBackupValidationException("upload_conflict", "同一上传任务的文件信息不一致");
                 }
@@ -168,6 +184,7 @@ internal sealed class MobileBackupService
                         ? new FileInfo(currentPartPath).Length
                         : 0;
                     state.ReceivedBytes = currentOffset;
+                    state.TransferKind = transferKind;
                     if (!string.IsNullOrWhiteSpace(sourceDeviceId))
                         state.SourceDeviceId = sourceDeviceId.Trim();
                     state.UpdatedAtUtc = DateTime.UtcNow;
@@ -194,6 +211,7 @@ internal sealed class MobileBackupService
             state = new MobileBackupUploadState
             {
                 UploadId = uploadId,
+                TransferKind = transferKind,
                 FileSha256 = sha256,
                 TotalBytes = request.TotalBytes,
                 ReceivedBytes = 0,
@@ -315,6 +333,13 @@ internal sealed class MobileBackupService
     {
         uploadId = NormalizeSha256(uploadId);
         ArgumentNullException.ThrowIfNull(request);
+        string transferKind = NormalizeTransferKind(
+            request.MediaKind,
+            "");
+        if (transferKind == TransferKinds.Photo)
+            return CompletePhoto(uploadId, request);
+        if (transferKind != TransferKinds.Video)
+            return CompleteTransferredFile(uploadId, request, transferKind);
         ValidateCompleteRequest(request);
         MobileBackupSessionRequest session = request.Sessions[0];
         string fileSha256 = NormalizeSha256(request.FileSha256);
@@ -346,10 +371,26 @@ internal sealed class MobileBackupService
                         "备份主机上的录像文件校验失败，请重新上传或联系管理员");
                 }
                 MarkUploadCompleted(uploadId);
-                return new MobileBackupCompleteResult("verified", fileSha256, completed.Id, true);
+                return new MobileBackupCompleteResult(
+                    "verified",
+                    fileSha256,
+                    completed.Id,
+                    true,
+                    session.Id,
+                    MobileBackupMediaKinds.Video);
             }
 
             MobileBackupUploadState? state = LoadState(uploadId);
+            if (state != null
+                && !string.Equals(
+                    state.MimeType,
+                    "video/mp4",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                throw new MobileBackupValidationException(
+                    "upload_conflict",
+                    "该上传任务不是 MP4 录像");
+            }
             VideoRecord? existingFile = _database.GetVideoByContentSha256(fileSha256);
             if (state == null && existingFile == null)
             {
@@ -506,7 +547,13 @@ internal sealed class MobileBackupService
 
             DeleteStateFile(uploadId);
             MarkUploadCompleted(uploadId);
-            return new MobileBackupCompleteResult("verified", fileSha256, recordId, false);
+            return new MobileBackupCompleteResult(
+                "verified",
+                fileSha256,
+                recordId,
+                false,
+                session.Id,
+                MobileBackupMediaKinds.Video);
             }
             catch (Exception ex) when (
                 ex is IOException or UnauthorizedAccessException)
@@ -514,6 +561,533 @@ internal sealed class MobileBackupService
                 _storagePlacement.ReleaseUpload(uploadId);
                 throw new MobileBackupStorageUnavailableException(
                     $"完成录像落盘失败，文件仍保留以便重试：{ex.Message}");
+            }
+            catch
+            {
+                _storagePlacement.ReleaseUpload(uploadId);
+                throw;
+            }
+        }
+    }
+
+    private MobileBackupCompleteResult CompletePhoto(
+        string uploadId,
+        MobileBackupCompleteRequest request)
+    {
+        ValidatePhotoCompleteRequest(request);
+        MobileBackupPhotoRequest photo = request.Photo!;
+        string fileSha256 = NormalizeSha256(request.FileSha256);
+        string sourceSessionId = photo.Id.Trim();
+        if (!string.Equals(uploadId, fileSha256, StringComparison.Ordinal))
+            throw new MobileBackupValidationException(
+                "upload_sha256_mismatch",
+                "上传任务与完整文件 SHA256 不一致");
+        if (_photoStore == null)
+            throw new MobileBackupValidationException(
+                "unsupported_format",
+                "当前备份主机不支持照片备份");
+
+        lock (GetUploadLock(uploadId))
+        {
+            string finalPath = "";
+            bool storedInPhotoDatabase = false;
+            bool ownsFinalFile = false;
+            try
+            {
+                PhotoRecord? completed = _photoStore.GetBySourceSession(
+                    request.SourceDeviceId,
+                    sourceSessionId);
+                if (completed != null)
+                {
+                    if (completed.IsDeleted)
+                    {
+                        throw new MobileBackupValidationException(
+                            "photo_deleted",
+                            "该照片已在备份主机删除；本地照片应保留并重新确认");
+                    }
+                    if (!string.Equals(
+                            completed.ContentSha256,
+                            fileSha256,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new MobileBackupValidationException(
+                            "session_conflict",
+                            "该设备照片 ID 已绑定其他文件");
+                    }
+                    if (!File.Exists(completed.FilePath)
+                        || (completed.FileSizeBytes > 0
+                            && new FileInfo(completed.FilePath).Length
+                                != completed.FileSizeBytes)
+                        || !FileMatchesSha256(completed.FilePath, fileSha256))
+                    {
+                        throw new MobileBackupValidationException(
+                            "host_file_corrupt",
+                            "备份主机上的照片文件校验失败，请重新上传");
+                    }
+                    MarkUploadCompleted(uploadId);
+                    return new MobileBackupCompleteResult(
+                        "verified",
+                        fileSha256,
+                        completed.Id,
+                        true,
+                        sourceSessionId,
+                        MobileBackupMediaKinds.Photo);
+                }
+
+                MobileBackupUploadState? state = LoadState(uploadId);
+                if (state != null
+                    && !string.Equals(
+                        state.MimeType,
+                        "image/jpeg",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new MobileBackupValidationException(
+                        "upload_conflict",
+                        "该上传任务不是 JPEG 照片");
+                }
+                PhotoRecord? existingFile =
+                    _photoStore.GetByContentSha256(fileSha256);
+                if (state == null
+                    && (existingFile == null
+                        || !File.Exists(existingFile.FilePath)))
+                {
+                    throw new MobileBackupValidationException(
+                        "upload_not_found",
+                        "上传任务不存在或已过期");
+                }
+
+                long recordingRecordId = 0;
+                string recordingSessionId =
+                    photo.RecordingSessionId?.Trim() ?? "";
+                if (recordingSessionId.Length > 0)
+                {
+                    VideoRecord? recording = _database.GetVideoBySourceSession(
+                        request.SourceDeviceId,
+                        recordingSessionId);
+                    if (recording == null || recording.IsDeleted)
+                    {
+                        throw new MobileBackupValidationException(
+                            "recording_session_unavailable",
+                            recording == null
+                                ? "所属录像尚未在备份主机入库，请稍后重试"
+                                : "所属录像已在备份主机删除，照片不能继续绑定");
+                    }
+                    recordingRecordId = recording.Id;
+                }
+
+                string uploadRoot = state == null
+                    ? ""
+                    : _storagePlacement.ResolveUploadRootForExistingState(
+                        uploadId,
+                        state);
+                if (string.IsNullOrWhiteSpace(uploadRoot))
+                {
+                    uploadRoot =
+                        _storagePlacement.ReserveNewUploadOnBestDisk(
+                            uploadId,
+                            request.SourceDeviceId,
+                            state?.TotalBytes
+                                ?? existingFile?.FileSizeBytes
+                                ?? 0,
+                            state?.ReceivedBytes ?? 0);
+                }
+                else
+                {
+                    _storagePlacement.ReserveAdmissionSpace(
+                        uploadId,
+                        request.SourceDeviceId,
+                        uploadRoot,
+                        state?.TotalBytes ?? 0,
+                        state?.ReceivedBytes ?? 0);
+                }
+                _ = _storagePlacement.EnsureStagingDirectory(uploadRoot);
+                if (state != null)
+                {
+                    _storagePlacement.BindUploadRoot(state, uploadRoot);
+                    _storagePlacement.MigrateLegacyPart(
+                        uploadId,
+                        state,
+                        uploadRoot);
+                }
+
+                DateTime createdAt = photo.CreatedAt.ToLocalTime().DateTime;
+                finalPath = ArchivePathBuilder.BuildExternalPhotoPath(
+                    uploadRoot,
+                    request.SourceDeviceKind,
+                    request.SourceDeviceId,
+                    createdAt,
+                    photo.TrackingNumber,
+                    photo.Mode);
+                finalPath = ResolveUniqueTransferPath(
+                    finalPath,
+                    fileSha256,
+                    sourceSessionId);
+                Directory.CreateDirectory(Path.GetDirectoryName(finalPath)!);
+                long fileSize;
+
+                if (existingFile != null
+                    && File.Exists(existingFile.FilePath)
+                    && FileMatchesSha256(existingFile.FilePath, fileSha256))
+                {
+                    if (File.Exists(finalPath))
+                    {
+                        if (!FileMatchesSha256(finalPath, fileSha256))
+                            throw new IOException(
+                                "目标备份照片已存在但校验值不一致");
+                    }
+                    else
+                    {
+                        CopyFileAtomically(existingFile.FilePath, finalPath);
+                        ownsFinalFile = true;
+                    }
+                    fileSize = new FileInfo(finalPath).Length;
+                }
+                else if (TryUseStateFinalFile(
+                    state,
+                    out string resumedFinalPath,
+                    out fileSize))
+                {
+                    // 已完成落盘但数据库写入失败时，重试可继续落库。
+                    finalPath = resumedFinalPath;
+                    ownsFinalFile = true;
+                }
+                else
+                {
+                    if (state == null)
+                    {
+                        throw new MobileBackupValidationException(
+                            "upload_not_found",
+                            "上传任务不存在或已过期");
+                    }
+                    string partPath =
+                        _storagePlacement.PartPath(uploadId, state);
+                    if (!File.Exists(partPath)
+                        || new FileInfo(partPath).Length != state.TotalBytes)
+                    {
+                        throw new MobileBackupOffsetException(
+                            File.Exists(partPath)
+                                ? new FileInfo(partPath).Length
+                                : 0);
+                    }
+                    if (!string.Equals(
+                            ComputeFileSha256(partPath),
+                            fileSha256,
+                            StringComparison.Ordinal))
+                    {
+                        ResetUpload(uploadId);
+                        throw new MobileBackupFileHashException();
+                    }
+
+                    state.FinalPath = finalPath;
+                    _storagePlacement.BindUploadRoot(state, uploadRoot);
+                    state.UpdatedAtUtc = DateTime.UtcNow;
+                    SaveState(state);
+                    StorageFolderAliases.EnsureAliasesForUploadPath(finalPath);
+                    if (File.Exists(finalPath))
+                    {
+                        if (!FileMatchesSha256(finalPath, fileSha256))
+                            throw new IOException(
+                                "目标备份照片已存在但校验值不一致");
+                        File.Delete(partPath);
+                    }
+                    else
+                    {
+                        File.Move(partPath, finalPath);
+                        ownsFinalFile = true;
+                    }
+                    fileSize = new FileInfo(finalPath).Length;
+                }
+
+                using IDisposable? recordingLease = recordingRecordId > 0
+                    ? VideoLifecycleCoordinator.TryEnter(
+                        recordingRecordId,
+                        TimeSpan.FromSeconds(3))
+                    : null;
+                if (recordingRecordId > 0 && recordingLease == null)
+                {
+                    throw new HostUploadStorageBusyException(
+                        3,
+                        "所属录像正在归档或清理，请稍后自动重试照片上传");
+                }
+                if (recordingRecordId > 0)
+                {
+                    VideoRecord? currentRecording =
+                        _database.GetVideoById(recordingRecordId);
+                    if (currentRecording == null || currentRecording.IsDeleted)
+                    {
+                        throw new MobileBackupValidationException(
+                            "recording_session_unavailable",
+                            "所属录像已在备份主机删除，照片不能继续绑定");
+                    }
+                }
+
+                bool archivePending = HasConfiguredArchiveTarget();
+                PhotoRecord record = _photoStore.Add(
+                    photo.TrackingNumber,
+                    photo.Mode,
+                    finalPath,
+                    request.SourceDeviceId,
+                    request.SourceDeviceName,
+                    Math.Max(0, photo.Width),
+                    Math.Max(0, photo.Height),
+                    fileSize,
+                    photo.CreatedAt,
+                    archivePath: "",
+                    archiveStatus: archivePending ? "Pending" : "Disabled",
+                    recordingRecordId: recordingRecordId,
+                    contentSha256: fileSha256,
+                    sourceSessionId: sourceSessionId);
+                storedInPhotoDatabase = true;
+                if (archivePending)
+                    _archivePendingCallback?.Invoke();
+                DeleteStateFile(uploadId);
+                MarkUploadCompleted(uploadId);
+                return new MobileBackupCompleteResult(
+                    "verified",
+                    fileSha256,
+                    record.Id,
+                    false,
+                    sourceSessionId,
+                    MobileBackupMediaKinds.Photo);
+            }
+            catch (Exception ex) when (
+                ex is IOException or UnauthorizedAccessException)
+            {
+                _storagePlacement.ReleaseUpload(uploadId);
+                throw new MobileBackupStorageUnavailableException(
+                    $"完成照片落盘失败，文件仍保留以便重试：{ex.Message}");
+            }
+            catch (MobileBackupValidationException)
+            {
+                bool finalFileReferenced = true;
+                if (!storedInPhotoDatabase
+                    && ownsFinalFile
+                    && !string.IsNullOrWhiteSpace(finalPath))
+                {
+                    try
+                    {
+                        finalFileReferenced =
+                            _photoStore.IsFilePathReferenced(finalPath);
+                    }
+                    catch (Exception referenceError)
+                    {
+                        Logging.RuntimeLog.Warn(
+                            "MobileBackup",
+                            $"检查照片文件引用失败，保留文件 path={finalPath}, error={referenceError.Message}");
+                    }
+                    if (!finalFileReferenced)
+                    {
+                        TryDelete(finalPath);
+                        ResetUpload(uploadId);
+                    }
+                }
+                _storagePlacement.ReleaseUpload(uploadId);
+                throw;
+            }
+            catch
+            {
+                _storagePlacement.ReleaseUpload(uploadId);
+                throw;
+            }
+        }
+    }
+
+    private MobileBackupCompleteResult CompleteTransferredFile(
+        string uploadId,
+        MobileBackupCompleteRequest request,
+        string transferKind)
+    {
+        ValidateTransferredFileCompleteRequest(request, transferKind);
+        MobileBackupFileRequest file = request.File!;
+        string fileSha256 = NormalizeSha256(request.FileSha256);
+        string sourceSessionId = file.Id.Trim();
+        if (!string.Equals(uploadId, fileSha256, StringComparison.Ordinal))
+        {
+            throw new MobileBackupValidationException(
+                "upload_sha256_mismatch",
+                "上传任务与完整文件 SHA256 不一致");
+        }
+        if (_transferFileStore == null)
+        {
+            throw new MobileBackupValidationException(
+                "unsupported_format",
+                "当前备份主机不支持通用文件接收");
+        }
+
+        lock (GetUploadLock(uploadId))
+        {
+            try
+            {
+                TransferFileRecord? completed =
+                    _transferFileStore.GetBySourceSession(
+                        request.SourceDeviceId,
+                        sourceSessionId);
+                if (completed != null)
+                {
+                    if (!string.Equals(
+                            completed.ContentSha256,
+                            fileSha256,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new MobileBackupValidationException(
+                            "session_conflict",
+                            "该设备文件 ID 已绑定其他文件");
+                    }
+                    if (!File.Exists(completed.FilePath)
+                        || completed.FileSizeBytes > 0
+                            && new FileInfo(completed.FilePath).Length
+                                != completed.FileSizeBytes
+                        || !FileMatchesSha256(
+                            completed.FilePath,
+                            fileSha256))
+                    {
+                        throw new MobileBackupValidationException(
+                            "host_file_corrupt",
+                            "备份主机上的文件校验失败，请重新上传");
+                    }
+                    MarkUploadCompleted(uploadId);
+                    return new MobileBackupCompleteResult(
+                        "verified",
+                        fileSha256,
+                        completed.Id,
+                        true,
+                        sourceSessionId,
+                        completed.TransferKind);
+                }
+
+                MobileBackupUploadState? state = LoadState(uploadId);
+                if (state != null
+                    && (!string.Equals(
+                            NormalizeTransferKind(
+                                state.TransferKind,
+                                state.MimeType),
+                            transferKind,
+                            StringComparison.Ordinal)
+                        || !string.Equals(
+                            state.MimeType,
+                            file.ContentType,
+                            StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new MobileBackupValidationException(
+                        "upload_conflict",
+                        "该上传任务与文件类型不一致");
+                }
+                if (state == null)
+                {
+                    throw new MobileBackupValidationException(
+                        "upload_not_found",
+                        "上传任务不存在或已过期");
+                }
+
+                string uploadRoot =
+                    _storagePlacement.ResolveUploadRootForExistingState(
+                        uploadId,
+                        state);
+                if (string.IsNullOrWhiteSpace(uploadRoot))
+                {
+                    uploadRoot =
+                        _storagePlacement.ReserveNewUploadOnBestDisk(
+                            uploadId,
+                            request.SourceDeviceId,
+                            state.TotalBytes,
+                            state.ReceivedBytes);
+                }
+                else
+                {
+                    _storagePlacement.ReserveAdmissionSpace(
+                        uploadId,
+                        request.SourceDeviceId,
+                        uploadRoot,
+                        state.TotalBytes,
+                        state.ReceivedBytes);
+                }
+                _ = _storagePlacement.EnsureStagingDirectory(uploadRoot);
+                _storagePlacement.BindUploadRoot(state, uploadRoot);
+                _storagePlacement.MigrateLegacyPart(
+                    uploadId,
+                    state,
+                    uploadRoot);
+
+                string finalPath = ArchivePathBuilder
+                    .BuildTransferredFilePath(
+                        uploadRoot,
+                        transferKind,
+                        request.SourceDeviceId,
+                        file.CreatedAt.ToLocalTime().DateTime,
+                        file.FileName);
+                finalPath = ResolveUniqueTransferPath(
+                    finalPath,
+                    fileSha256,
+                    sourceSessionId);
+                Directory.CreateDirectory(
+                    Path.GetDirectoryName(finalPath)!);
+                long fileSize;
+                if (TryUseStateFinalFile(
+                    state,
+                    out string resumedFinalPath,
+                    out fileSize))
+                {
+                    finalPath = resumedFinalPath;
+                }
+                else
+                {
+                    string partPath =
+                        _storagePlacement.PartPath(uploadId, state);
+                    if (!File.Exists(partPath)
+                        || new FileInfo(partPath).Length
+                            != state.TotalBytes)
+                    {
+                        throw new MobileBackupOffsetException(
+                            File.Exists(partPath)
+                                ? new FileInfo(partPath).Length
+                                : 0);
+                    }
+                    if (!string.Equals(
+                            ComputeFileSha256(partPath),
+                            fileSha256,
+                            StringComparison.Ordinal))
+                    {
+                        ResetUpload(uploadId);
+                        throw new MobileBackupFileHashException();
+                    }
+                    state.FinalPath = finalPath;
+                    state.UpdatedAtUtc = DateTime.UtcNow;
+                    SaveState(state);
+                    if (File.Exists(finalPath))
+                        File.Delete(partPath);
+                    else
+                        File.Move(partPath, finalPath);
+                    fileSize = new FileInfo(finalPath).Length;
+                }
+
+                TransferFileRecord record = _transferFileStore.Add(
+                    transferKind,
+                    sourceSessionId,
+                    request.SourceDeviceId,
+                    request.SourceDeviceName,
+                    file.FileName,
+                    finalPath,
+                    file.ContentType,
+                    fileSize,
+                    fileSha256,
+                    file.CreatedAt,
+                    file.MetadataJson);
+                DeleteStateFile(uploadId);
+                MarkUploadCompleted(uploadId);
+                return new MobileBackupCompleteResult(
+                    "verified",
+                    fileSha256,
+                    record.Id,
+                    false,
+                    sourceSessionId,
+                    transferKind);
+            }
+            catch (Exception ex) when (
+                ex is IOException or UnauthorizedAccessException)
+            {
+                _storagePlacement.ReleaseUpload(uploadId);
+                throw new MobileBackupStorageUnavailableException(
+                    $"完成文件落盘失败，文件仍保留以便重试：{ex.Message}");
             }
             catch
             {
@@ -555,6 +1129,18 @@ internal sealed class MobileBackupService
             trackingNumber,
             session.Mode,
             fileSha256);
+    }
+
+    private bool HasConfiguredArchiveTarget()
+    {
+        try
+        {
+            return !string.IsNullOrWhiteSpace(_archiveTargetResolver?.Invoke());
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     internal void CleanupExpiredUploads()
@@ -697,6 +1283,34 @@ internal sealed class MobileBackupService
         throw new IOException("目标录像文件名冲突");
     }
 
+    private static string ResolveUniqueTransferPath(
+        string preferredPath,
+        string fileSha256,
+        string sourceSessionId)
+    {
+        if (!File.Exists(preferredPath))
+            return preferredPath;
+        if (FileMatchesSha256(preferredPath, fileSha256))
+            return preferredPath;
+
+        string directory = Path.GetDirectoryName(preferredPath)
+            ?? throw new IOException("照片保存目录无效");
+        string baseName = Path.GetFileNameWithoutExtension(preferredPath);
+        string extension = Path.GetExtension(preferredPath);
+        string fingerprint = Convert.ToHexString(
+            SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                $"{sourceSessionId}\n{fileSha256}")))[..16]
+            .ToLowerInvariant();
+        string candidate = Path.Combine(
+            directory,
+            $"{baseName}_{fingerprint}{extension}");
+        if (!File.Exists(candidate))
+            return candidate;
+        if (FileMatchesSha256(candidate, fileSha256))
+            return candidate;
+        throw new IOException("目标文件文件名冲突");
+    }
+
     private static void CopyFileAtomically(string sourcePath, string destinationPath)
     {
         string tempPath = $"{destinationPath}.{Guid.NewGuid():N}.tmp";
@@ -824,10 +1438,50 @@ internal sealed class MobileBackupService
             throw new MobileBackupValidationException("invalid_file_size", "文件大小必须大于 0");
     }
 
-    private static void ValidateMimeType(string mimeType)
+    private static void ValidateMimeType(
+        string transferKind,
+        string mimeType)
     {
-        if (!string.Equals(mimeType?.Trim(), "video/mp4", StringComparison.OrdinalIgnoreCase))
-            throw new MobileBackupValidationException("unsupported_format", "mobile-backup-v2 仅支持 video/mp4");
+        string normalized = mimeType?.Trim() ?? "";
+        if (transferKind == TransferKinds.Video)
+        {
+            if (!string.Equals(
+                    normalized,
+                    "video/mp4",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                throw new MobileBackupValidationException(
+                    "unsupported_format",
+                    "录像上传只支持 video/mp4");
+            }
+            return;
+        }
+        if (transferKind == TransferKinds.Photo)
+        {
+            if (!string.Equals(
+                    normalized,
+                    "image/jpeg",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                throw new MobileBackupValidationException(
+                    "unsupported_format",
+                    "照片上传只支持 image/jpeg");
+            }
+            return;
+        }
+        string[] parts = normalized.Split('/');
+        if (normalized.Length is < 3 or > 127
+            || parts.Length != 2
+            || parts[0].Length == 0
+            || parts[1].Length == 0
+            || normalized.Any(character =>
+                !(char.IsAsciiLetterOrDigit(character)
+                  || character is '/' or '+' or '-' or '.' or '_')))
+        {
+            throw new MobileBackupValidationException(
+                "unsupported_format",
+                "文件 Content-Type 无效");
+        }
     }
 
     private static void ValidateCompleteRequest(MobileBackupCompleteRequest request)
@@ -861,6 +1515,160 @@ internal sealed class MobileBackupService
         }
     }
 
+    private static void ValidatePhotoCompleteRequest(
+        MobileBackupCompleteRequest request)
+    {
+        ValidateSourceDevice(request);
+        if (request.Photo == null)
+            throw new MobileBackupValidationException(
+                "invalid_photo",
+                "照片完成请求缺少 photo");
+        MobileBackupPhotoRequest photo = request.Photo;
+        if (string.IsNullOrWhiteSpace(photo.Id)
+            || photo.Id.Trim().Length > 128)
+        {
+            throw new MobileBackupValidationException(
+                "invalid_photo_id",
+                "照片 ID 不能为空且最多 128 个字符");
+        }
+        if (photo.CreatedAt == default)
+            throw new MobileBackupValidationException(
+                "invalid_created_at",
+                "照片拍摄时间不能为空");
+        if ((photo.TrackingNumber?.Trim().Length ?? 0) > 100)
+            throw new MobileBackupValidationException(
+                "invalid_tracking_number",
+                "面单号最多 100 个字符");
+        if (photo.Width <= 0
+            || photo.Height <= 0
+            || photo.Width > 100_000
+            || photo.Height > 100_000)
+        {
+            throw new MobileBackupValidationException(
+                "invalid_photo_dimensions",
+                "照片分辨率无效");
+        }
+        if ((photo.RecordingSessionId?.Trim().Length ?? 0) > 128)
+            throw new MobileBackupValidationException(
+                "invalid_recording_session_id",
+                "所属录像 ID 最多 128 个字符");
+    }
+
+    private static void ValidateTransferredFileCompleteRequest(
+        MobileBackupCompleteRequest request,
+        string transferKind)
+    {
+        ValidateSourceDevice(request);
+        if (request.File == null)
+        {
+            throw new MobileBackupValidationException(
+                "invalid_file",
+                "文件完成请求缺少 file");
+        }
+        MobileBackupFileRequest file = request.File;
+        if (string.IsNullOrWhiteSpace(file.Id)
+            || file.Id.Trim().Length > 128)
+        {
+            throw new MobileBackupValidationException(
+                "invalid_file_id",
+                "文件 ID 不能为空且最多 128 个字符");
+        }
+        if (string.IsNullOrWhiteSpace(file.FileName)
+            || file.FileName.Trim().Length > 260
+            || !string.Equals(
+                Path.GetFileName(file.FileName),
+                file.FileName,
+                StringComparison.Ordinal))
+        {
+            throw new MobileBackupValidationException(
+                "invalid_file_name",
+                "文件名无效");
+        }
+        if (file.CreatedAt == default)
+            throw new MobileBackupValidationException(
+                "invalid_created_at",
+                "文件创建时间不能为空");
+        string contentType = file.ContentType?.Trim() ?? "";
+        ValidateMimeType(transferKind, contentType);
+        try
+        {
+            using JsonDocument _ = JsonDocument.Parse(
+                string.IsNullOrWhiteSpace(file.MetadataJson)
+                    ? "{}"
+                    : file.MetadataJson);
+        }
+        catch (JsonException ex)
+        {
+            throw new MobileBackupValidationException(
+                "invalid_file_metadata",
+                $"文件元数据不是有效 JSON：{ex.Message}");
+        }
+    }
+
+    private static void ValidateSourceDevice(MobileBackupCompleteRequest request)
+    {
+        request.SourceDeviceKind = string.Equals(
+            request.SourceDeviceKind,
+            "pc",
+            StringComparison.OrdinalIgnoreCase)
+                ? "pc"
+                : "mobile";
+        if (string.IsNullOrWhiteSpace(request.SourceDeviceId)
+            || request.SourceDeviceId.Trim().Length > 128)
+        {
+            throw new MobileBackupValidationException(
+                "invalid_source_device_id",
+                "来源设备 ID 不能为空且最多 128 个字符");
+        }
+        if (string.IsNullOrWhiteSpace(request.SourceDeviceName)
+            || request.SourceDeviceName.Trim().Length > 100)
+        {
+            throw new MobileBackupValidationException(
+                "invalid_source_device_name",
+                "来源设备名称不能为空且最多 100 个字符");
+        }
+    }
+
+    internal static string NormalizeMediaKind(string? value) =>
+        string.Equals(
+            value?.Trim(),
+            MobileBackupMediaKinds.Photo,
+            StringComparison.OrdinalIgnoreCase)
+            ? MobileBackupMediaKinds.Photo
+            : MobileBackupMediaKinds.Video;
+
+    internal static string NormalizeTransferKind(
+        string? value,
+        string? contentType)
+    {
+        string normalized = value?.Trim().ToLowerInvariant() ?? "";
+        if (normalized.Length == 0)
+        {
+            string mime = contentType?.Trim() ?? "";
+            normalized = mime.Length == 0
+                ? TransferKinds.Video
+                : mime.StartsWith(
+                    "image/",
+                    StringComparison.OrdinalIgnoreCase)
+                ? TransferKinds.Photo
+                : mime.StartsWith(
+                    "video/",
+                    StringComparison.OrdinalIgnoreCase)
+                    ? TransferKinds.Video
+                    : TransferKinds.File;
+        }
+        if (normalized.Length > 64
+            || normalized.Any(character =>
+                !(char.IsAsciiLetterOrDigit(character)
+                  || character is '-' or '_' or '.')))
+        {
+            throw new MobileBackupValidationException(
+                "invalid_transfer_kind",
+                "传输类型只能包含字母、数字、点、横线和下划线");
+        }
+        return normalized;
+    }
+
     internal static string NormalizeVideoCodec(string? value)
     {
         return value?.Trim().ToLowerInvariant() switch
@@ -878,6 +1686,7 @@ internal sealed class MobileBackupCreateRequest
     public string FileSha256 { get; set; } = "";
     public long TotalBytes { get; set; }
     public string MimeType { get; set; } = "";
+    public string TransferKind { get; set; } = "";
     public string AppVersion { get; set; } = "";
 }
 
@@ -893,8 +1702,45 @@ internal sealed class MobileBackupCompleteRequest
     public string SourceDeviceName { get; set; } = "";
     // 旧手机客户端不发送此字段时保持既有行为；PC 录制工位使用 "pc"。
     public string SourceDeviceKind { get; set; } = "mobile";
-    [JsonRequired]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MediaKind { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MobileBackupPhotoRequest? Photo { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public MobileBackupFileRequest? File { get; set; }
     public List<MobileBackupSessionRequest> Sessions { get; set; } = new();
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed class MobileBackupPhotoRequest
+{
+    [JsonRequired]
+    public string Id { get; set; } = "";
+    [JsonRequired]
+    public string TrackingNumber { get; set; } = "";
+    [JsonRequired]
+    public DateTimeOffset CreatedAt { get; set; }
+    [JsonRequired]
+    public string Mode { get; set; } = "";
+    [JsonRequired]
+    public int Width { get; set; }
+    [JsonRequired]
+    public int Height { get; set; }
+    public string RecordingSessionId { get; set; } = "";
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed class MobileBackupFileRequest
+{
+    [JsonRequired]
+    public string Id { get; set; } = "";
+    [JsonRequired]
+    public string FileName { get; set; } = "";
+    [JsonRequired]
+    public DateTimeOffset CreatedAt { get; set; }
+    [JsonRequired]
+    public string ContentType { get; set; } = "";
+    public string MetadataJson { get; set; } = "{}";
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -935,11 +1781,20 @@ internal sealed record MobileBackupCompleteResult(
     string Status,
     string FileSha256,
     long RecordId,
-    bool AlreadyCompleted);
+    bool AlreadyCompleted,
+    string SourceSessionId = "",
+    string MediaKind = MobileBackupMediaKinds.Video);
+
+internal static class MobileBackupMediaKinds
+{
+    internal const string Video = "video";
+    internal const string Photo = "photo";
+}
 
 internal sealed class MobileBackupUploadState
 {
     public string UploadId { get; set; } = "";
+    public string TransferKind { get; set; } = "";
     public string FileSha256 { get; set; } = "";
     public long TotalBytes { get; set; }
     public long ReceivedBytes { get; set; }

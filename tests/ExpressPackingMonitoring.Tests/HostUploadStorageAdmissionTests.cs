@@ -14,6 +14,7 @@ public sealed class HostUploadStorageAdmissionTests
         Reserve(admission, "b", "phone-b");
         Reserve(admission, "c", "phone-c");
         Assert.Equal(2, admission.GetConcurrentWriteLimit("volume"));
+        Assert.Equal(3, admission.GetWriteLoad("volume").ReservedUploads);
 
         HostUploadWriteLease first = admission.AcquireWrite("a", "phone-a", "volume");
         HostUploadWriteLease second = admission.AcquireWrite("b", "phone-b", "volume");

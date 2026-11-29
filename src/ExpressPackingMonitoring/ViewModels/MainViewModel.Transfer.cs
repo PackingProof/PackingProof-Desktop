@@ -1,4 +1,5 @@
 using System.IO;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using ExpressPackingMonitoring.Config;
@@ -159,7 +160,8 @@ public partial class MainViewModel
                 _recordingTransferStore,
                 _db,
                 () => Config,
-                hostAddressChanged: PersistResolvedRecordingHost);
+                hostAddressChanged: PersistResolvedRecordingHost,
+                photoStore: PhotoStore);
             InitializeRecordingTransferProgressUi();
             _recordingTransferService.ProgressChanged += OnRecordingTransferProgressChanged;
             _recordingTransferService.HostHealthChanged += OnRecordingTransferHostHealthChanged;
@@ -986,29 +988,37 @@ public partial class MainViewModel
             + Math.Max(0, uploadingCount)
             + Math.Max(0, failedCount);
         // 停止重试的录像不占卡片状态，只并进现有明细，避免多出一种卡片口径。
-        string stoppedSuffix = abandonedCount > 0 ? $" · {abandonedCount} 个已停止上传" : "";
+        string stoppedSuffix = abandonedCount > 0
+            ? AppLanguage.Format(" · {0} 个已停止上传", abandonedCount)
+            : "";
         if (pausedByUser)
         {
             return new RecordingTransferCardState(
                 AppLanguage.Get("已暂停"),
                 totalCount > 0
                     ? AppLanguage.Format(
-                        "已暂停，{0} 个录像保存在本机",
+                        "已暂停，{0} 个上传任务保存在本机",
                         totalCount)
-                    : AppLanguage.Get("已暂停，暂无待上传录像"));
+                    : AppLanguage.Get("已暂停，暂无待上传任务"));
         }
         if (uploadingCount > 0)
         {
             return new RecordingTransferCardState(
-                "上传中",
-                $"正在上传 {Math.Clamp(progress, 0, 100):F0}% · 共 {totalCount} 个待上传{stoppedSuffix}");
+                AppLanguage.Get("上传中"),
+                AppLanguage.Format(
+                    "正在上传 {0}% · 共 {1} 个待上传{2}",
+                    Math.Clamp(progress, 0, 100).ToString(
+                        "F0",
+                        CultureInfo.CurrentCulture),
+                    totalCount,
+                    stoppedSuffix));
         }
 
         if (requiresReconnect)
         {
             return new RecordingTransferCardState(
-                "需要重新连接",
-                "需要重新连接备份主机，录像仍保存在本机");
+                AppLanguage.Get("需要重新连接"),
+                AppLanguage.Get("需要重新连接备份主机，文件仍保存在本机"));
         }
 
         if (clientUpdateRequired)
@@ -1029,31 +1039,44 @@ public partial class MainViewModel
         {
             return new RecordingTransferCardState(
                 AppLanguage.Get("等待授权"),
-                AppLanguage.Get("等待主机允许连接，录像仍保存在本机"));
+                AppLanguage.Get("等待主机允许连接，文件仍保存在本机"));
         }
 
         if (totalCount > 0)
         {
             return new RecordingTransferCardState(
-                "待上传",
+                AppLanguage.Get("待上传"),
                 hostOffline
-                    ? $"{totalCount} 个录像已保存在本机，联网后自动上传{stoppedSuffix}"
+                    ? AppLanguage.Format(
+                        "{0} 个上传任务已保存在本机，联网后自动上传{1}",
+                        totalCount,
+                        stoppedSuffix)
                     : failedCount > 0
-                        ? $"{totalCount} 个录像稍后自动重试{stoppedSuffix}，录像仍保存在本机"
-                    : $"{totalCount} 个录像等待上传{stoppedSuffix}");
+                        ? AppLanguage.Format(
+                            "{0} 个上传任务稍后自动重试{1}，文件仍保存在本机",
+                            totalCount,
+                            stoppedSuffix)
+                        : AppLanguage.Format(
+                            "{0} 个上传任务等待上传{1}",
+                            totalCount,
+                            stoppedSuffix));
         }
 
         // 只剩停止重试的任务时沿用"上传失败"口径：不显示出来用户会以为已经传完了。
         if (abandonedCount > 0)
         {
             return new RecordingTransferCardState(
-                "上传失败",
-                $"{abandonedCount} 个录像已停止上传，请查看失败原因后重试");
+                AppLanguage.Get("上传失败"),
+                AppLanguage.Format(
+                    "{0} 个上传任务已停止上传，请查看失败原因后重试",
+                    abandonedCount));
         }
 
         return new RecordingTransferCardState(
-            "已完成",
-            recentlyUploaded ? "最近录像已上传" : "暂无待上传录像");
+            AppLanguage.Get("已完成"),
+            AppLanguage.Get(recentlyUploaded
+                ? "最近上传已完成"
+                : "暂无待上传任务"));
     }
 
     private void RunRecordingCacheCleanup()
@@ -1178,6 +1201,26 @@ public partial class MainViewModel
                         configuredLimitBytes,
                         drive.AvailableFreeSpace,
                         reserveBytes);
+                bool deleteVerifiedImmediately =
+                    RecordingWorkstationCachePolicy
+                        .ShouldDeleteVerifiedCacheImmediately(
+                            Config.RecordingCachePolicy);
+                TransferCleanupResult mixedCleanup =
+                    CleanupVerifiedTransfers(
+                        cachePath,
+                        location,
+                        drive,
+                        snapshot,
+                        requiredHeadroomBytes,
+                        deleteVerifiedImmediately);
+                if (mixedCleanup.CleanedCount > 0)
+                {
+                    snapshot = mixedCleanup.Snapshot;
+                    drive = new DriveInfo(root);
+                    RuntimeLog.Info(
+                        "RecordingTransfer",
+                        $"Mixed verified transfer cleanup count={mixedCleanup.CleanedCount}, bytes={mixedCleanup.CleanedBytes}");
+                }
 
                 var verifiedTasksByPath =
                     new Dictionary<string, List<RecordingTransferTask>>(
@@ -1185,10 +1228,6 @@ public partial class MainViewModel
                 var cleanupGroupsById =
                     new Dictionary<long, IReadOnlyList<RecordingTransferTask>>();
                 var verifiedItems = new List<RecordingCacheCleanupItem>();
-                bool deleteVerifiedImmediately =
-                    RecordingWorkstationCachePolicy
-                        .ShouldDeleteVerifiedCacheImmediately(
-                            Config.RecordingCachePolicy);
                 HostConnectionState cleanupHostState =
                     _recordingTransferService?.GetHostHealth().State
                     ?? HostConnectionState.Unknown;
@@ -1328,6 +1367,7 @@ public partial class MainViewModel
                         _db.MarkVideoCacheDeleted(task.LocalVideoRecordId, remoteRecordId);
                         _recordingTransferStore.MarkCacheDeleted(task.Id, DateTime.UtcNow);
                     }
+                    _recordingTransferService?.RequestCompletedPhotosScan();
                     cleanedCount++;
                     cleanedBytes += size;
                     RuntimeLog.Info(

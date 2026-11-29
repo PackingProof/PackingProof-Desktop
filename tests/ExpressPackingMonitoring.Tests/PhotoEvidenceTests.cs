@@ -53,6 +53,10 @@ public sealed class PhotoEvidenceTests
 
         Assert.Single(store.QueryPage("10001", 0, 20).Items);
         Assert.Empty(store.QueryPage("NO-MATCH", 0, 20).Items);
+        Assert.True(store.IsFilePathReferenced(photoPath));
+        Assert.True(store.IsFilePathReferenced(photoPath.ToUpperInvariant()));
+        Assert.False(store.IsFilePathReferenced(
+            Path.Combine(fixture.Root, "other.jpg")));
         Assert.True(store.MarkDeleted(record.Id, "UserRequested"));
         Assert.Null(store.Get(record.Id));
         PhotoRecord deleted = Assert.IsType<PhotoRecord>(
