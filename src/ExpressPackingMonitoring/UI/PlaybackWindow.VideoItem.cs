@@ -39,6 +39,7 @@ namespace ExpressPackingMonitoring.UI
 
         /// <summary>数据库记录 ID：右键删除要知道删的是哪一条。</summary>
         public long RecordId { get; set; }
+        public long RemoteRecordId { get; set; }
 
         // 悬浮提示与右键菜单需要的明细，与 Web 端 buildVideoTooltip 的字段保持一致。
         public string TrackingNumber { get; set; } = "";
@@ -69,27 +70,24 @@ namespace ExpressPackingMonitoring.UI
         /// <summary>不能删除的原因，作为禁用菜单项的悬浮提示。</summary>
         public string DeleteBlockedHint { get; set; } = "";
 
-        /// <summary>压缩副本需要原始文件、可计算时长，而且确实还有缩小空间。</summary>
-        public bool CanCompress =>
+        /// <summary>转码导出需要可访问的原始文件，并且能读取时长。</summary>
+        public bool CanTranscode =>
             !IsPhoto
             &&
             !IsUnavailable
             && !string.IsNullOrWhiteSpace(FullPath)
-            && DurationSeconds > 0
-            && FileSizeBytes > VideoCompressionPolicy.Mebibyte;
+            && DurationSeconds > 0;
 
-        public string CompressBlockedHint
+        public string TranscodeBlockedHint
         {
             get
             {
-                if (CanCompress)
+                if (CanTranscode)
                     return "";
                 if (IsUnavailable || string.IsNullOrWhiteSpace(FullPath))
                     return AppLanguage.Get("录像文件不存在或当前不可访问");
                 if (DurationSeconds <= 0)
                     return AppLanguage.Get("无法读取录像时长");
-                if (FileSizeBytes <= VideoCompressionPolicy.Mebibyte)
-                    return AppLanguage.Get("当前文件已很小，无需压缩");
                 return AppLanguage.Get("当前录像无法导出");
             }
         }

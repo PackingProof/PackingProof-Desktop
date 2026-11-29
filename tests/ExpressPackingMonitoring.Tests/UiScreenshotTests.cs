@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -84,6 +85,255 @@ public sealed class UiScreenshotTests
         });
     }
 
+    [Fact]
+    public void RecordingWindowBottomActionButtonsAreHitTestable()
+    {
+        RunOnStaThread(() =>
+        {
+            var window = CreateOffscreenRecordingWindow();
+            try
+            {
+                foreach (string name in new[]
+                         {
+                             "ExtensionButton",
+                             "PlaybackButton",
+                             "SettingsButton"
+                         })
+                {
+                    var button = Assert.IsType<Button>(window.FindName(name));
+                    Assert.Equal(Visibility.Visible, button.Visibility);
+                    Assert.True(button.ActualWidth > 0, $"{name} should have layout width");
+                    Assert.True(button.ActualHeight > 0, $"{name} should have layout height");
+                    Assert.True(button.IsEnabled, $"{name} should be enabled");
+                    Assert.True(button.IsHitTestVisible, $"{name} should accept hit testing");
+                    Point center = button.TranslatePoint(
+                        new Point(
+                            button.ActualWidth / 2,
+                            button.ActualHeight / 2),
+                        window);
+                    var hit = window.InputHitTest(center) as DependencyObject;
+                    bool belongsToButton = false;
+                    for (DependencyObject? current = hit;
+                         current != null;
+                         current = VisualTreeHelper.GetParent(current))
+                    {
+                        if (ReferenceEquals(current, button))
+                        {
+                            belongsToButton = true;
+                            break;
+                        }
+                    }
+                    Assert.True(
+                        belongsToButton,
+                        $"{name} center should receive the pointer, actual hit={hit?.GetType().Name ?? "null"}");
+                }
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+            }
+        });
+    }
+
+    [Fact]
+    public void RecordingWindowEnglishExtensionButtonFitsLocalizedText()
+    {
+        RunOnStaThread(() =>
+        {
+            string previousLanguage = AppLanguage.Current;
+            try
+            {
+                AppLanguage.Initialize(AppLanguage.English);
+                var window = CreateOffscreenRecordingWindow();
+                try
+                {
+                    var button = Assert.IsType<Button>(
+                        window.FindName("ExtensionButton"));
+                    var text = Assert.IsType<TextBlock>(
+                        window.FindName("ExtensionButtonText"));
+
+                    Assert.Equal(AppLanguage.Get("扩展"), text.Text);
+                    Assert.True(
+                        text.ActualWidth + 0.5 >= text.DesiredSize.Width,
+                        $"Extension text is clipped: actual={text.ActualWidth:F1}, desired={text.DesiredSize.Width:F1}");
+                    Assert.True(
+                        button.ActualWidth >= 128,
+                        $"Extension button is too narrow: {button.ActualWidth:F1}");
+                }
+                finally
+                {
+                    window.Hide();
+                    window.Content = null;
+                }
+            }
+            finally
+            {
+                AppLanguage.Initialize(previousLanguage);
+            }
+        });
+    }
+
+    [Fact]
+    public void RecordingWindowExtensionButtonPointerReleaseOpensExtensionMarket()
+    {
+        RunOnStaThread(() =>
+        {
+            var window = CreateOffscreenRecordingWindow();
+            bool opened = false;
+            var timer = new DispatcherTimer(DispatcherPriority.Normal, window.Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(10)
+            };
+            timer.Tick += (_, _) =>
+            {
+                ExtensionMarketWindow? marketWindow = Application.Current.Windows
+                    .OfType<ExtensionMarketWindow>()
+                    .FirstOrDefault();
+                if (marketWindow == null)
+                    return;
+
+                opened = true;
+                timer.Stop();
+                marketWindow.Close();
+            };
+
+            try
+            {
+                var button = Assert.IsType<Button>(window.FindName("ExtensionButton"));
+                timer.Start();
+                button.RaiseEvent(new MouseButtonEventArgs(
+                    Mouse.PrimaryDevice,
+                    Environment.TickCount,
+                    MouseButton.Left)
+                {
+                    RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent
+                });
+                timer.Stop();
+                Assert.True(opened, "Extension button pointer release should open ExtensionMarketWindow");
+            }
+            finally
+            {
+                timer.Stop();
+                window.Hide();
+                window.Content = null;
+            }
+        });
+    }
+
+    [Fact]
+    public void RecordingWindowSettingsActionOpensSettingsWindow()
+    {
+        RunOnStaThread(() =>
+        {
+            var window = CreateOffscreenRecordingWindow();
+            var viewModel = Assert.IsType<ExpressPackingMonitoring.ViewModels.MainViewModel>(
+                window.DataContext);
+            MarkEncoderDetectionCompleteForTest(viewModel);
+
+            try
+            {
+                var button = Assert.IsType<Button>(window.FindName("SettingsButton"));
+                HashSet<SettingsWindow> existingSettings =
+                    Application.Current.Windows.OfType<SettingsWindow>().ToHashSet();
+                System.Reflection.MethodInfo? handler = typeof(MainWindow).GetMethod(
+                    "BtnSettings_Click",
+                    System.Reflection.BindingFlags.Instance
+                    | System.Reflection.BindingFlags.NonPublic);
+                Assert.NotNull(handler);
+                handler.Invoke(window, [button, new RoutedEventArgs()]);
+                SettingsWindow settingsWindow = Assert.Single(
+                    Application.Current.Windows.OfType<SettingsWindow>(),
+                    candidate => !existingSettings.Contains(candidate));
+                settingsWindow.Close();
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+            }
+        });
+    }
+
+    [Fact]
+    public void RecordingWindowPlaybackButtonPointerReleaseExecutesCommand()
+    {
+        RunOnStaThread(() =>
+        {
+            var window = CreateOffscreenRecordingWindow();
+            try
+            {
+                var button = Assert.IsType<Button>(window.FindName("PlaybackButton"));
+                int executionCount = 0;
+                button.Command = new RecordingPointerTestCommand(() => executionCount++);
+                RaiseSummaryActionPointerRelease(button);
+                Assert.Equal(1, executionCount);
+            }
+            finally
+            {
+                window.Hide();
+                window.Content = null;
+            }
+        });
+    }
+
+    private static void RaiseSummaryActionPointerRelease(Button button) =>
+        button.RaiseEvent(new MouseButtonEventArgs(
+            Mouse.PrimaryDevice,
+            Environment.TickCount,
+            MouseButton.Left)
+        {
+            RoutedEvent = Mouse.PreviewMouseUpEvent
+        });
+
+    private static void MarkEncoderDetectionCompleteForTest(
+        ExpressPackingMonitoring.ViewModels.MainViewModel viewModel)
+    {
+        var field = typeof(ExpressPackingMonitoring.ViewModels.MainViewModel).GetField(
+            "_isEncoderDetectRunning",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(field);
+        field.SetValue(viewModel, false);
+    }
+
+    private sealed class RecordingPointerTestCommand(Action execute) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged
+        {
+            add { }
+            remove { }
+        }
+
+        public bool CanExecute(object? parameter) => true;
+
+        public void Execute(object? parameter) => execute();
+    }
+
+    private static MainWindow CreateOffscreenRecordingWindow()
+    {
+        var window = new MainWindow(enableCloseBehaviorPrompt: false)
+        {
+            Width = 1350,
+            Height = 850,
+            Left = -20000,
+            Top = -20000,
+            ShowActivated = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            WindowState = WindowState.Normal
+        };
+        if (window.DataContext is ExpressPackingMonitoring.ViewModels.MainViewModel viewModel)
+        {
+            viewModel.CapabilityOverride = SettingsCapabilities.ForPreset(
+                DeploymentPresets.RecordingWorkstation);
+        }
+        Windows.Add(window);
+        AttachToSource(window);
+        window.Show();
+        window.UpdateLayout();
+        return window;
+    }
+
     private static void CaptureSettings(string outputDirectory)
     {
         // 先构造一次但不挂 HwndSource：WPF 在测试宿主里需要先完成一次窗口初始化，
@@ -98,6 +348,8 @@ public sealed class UiScreenshotTests
             "settings",
             window,
             tabs);
+        CaptureRecognitionDistanceScreenshot(outputDirectory);
+        CaptureSettingsWithoutRepository(outputDirectory);
         try
         {
             CaptureSettingsTtsPreview(outputDirectory);
@@ -145,6 +397,58 @@ public sealed class UiScreenshotTests
             "settings-local-capture",
             localWindow,
             localTabs);
+    }
+
+    private static void CaptureSettingsWithoutRepository(string outputDirectory)
+    {
+        var window = CreateSettingsWindow(out _, out TabControl? tabs);
+        if (tabs == null)
+            return;
+
+        AttachToSource(window);
+        TabItem? aboutTab = tabs.Items.OfType<TabItem>()
+            .LastOrDefault(item => item.Visibility == Visibility.Visible);
+        if (aboutTab == null)
+            return;
+
+        tabs.SelectedItem = aboutTab;
+        Pump(window);
+        if (window.FindName("RepositorySettingsRow") is FrameworkElement repositoryRow)
+            repositoryRow.Visibility = Visibility.Collapsed;
+        Pump(window);
+        Save(
+            window,
+            Path.Combine(outputDirectory, "settings-about-without-repository.png"));
+    }
+
+    private static void CaptureRecognitionDistanceScreenshot(string outputDirectory)
+    {
+        var window = CreateSettingsWindow(out _, out TabControl? tabs);
+        if (tabs == null)
+            return;
+
+        TabItem? scanningTab = tabs.Items.OfType<TabItem>()
+            .FirstOrDefault(item => string.Equals(
+                item.Header?.ToString(),
+                "扫码与识别",
+                StringComparison.Ordinal));
+        if (scanningTab == null)
+            throw new InvalidOperationException("找不到扫码与识别设置页");
+
+        tabs.SelectedItem = scanningTab;
+        AttachToSource(window);
+        var slider = Assert.IsType<Slider>(
+            window.FindName("CameraBarcodeRecognitionPercentSlider"));
+        slider.BringIntoView();
+        Pump(window);
+        Assert.Equal(AppLanguage.Get("标准"), slider.ToolTip);
+
+        slider.Value = slider.Maximum;
+        Pump(window);
+        Assert.Equal(AppLanguage.Get("远距离"), slider.ToolTip);
+        Save(
+            window,
+            Path.Combine(outputDirectory, "settings-recognition-distance-far.png"));
     }
 
     private static void CaptureSettingsTabs(
@@ -356,6 +660,7 @@ public sealed class UiScreenshotTests
         CaptureTransferManagement(outputDirectory);
         CaptureViewerHostSelection(outputDirectory);
         CaptureViewerHostBindingFooter(outputDirectory);
+        CaptureNoCameraWorkstation(outputDirectory);
         TryCapture("statistics", outputDirectory, () => new StatisticsWindow(new VideoDatabase(":memory:")));
         TryCapture(
             "main-window-full",
@@ -654,7 +959,98 @@ public sealed class UiScreenshotTests
                     targetSize.Value = 143;
                 return dialog;
             });
+        TryCapture(
+            "video-compression-dialog-small",
+            outputDirectory,
+            () =>
+            {
+                var dialog = new VideoCompressionDialog(
+                    new VideoCompressionSource(
+                        "SF1234567890",
+                        "small.mp4",
+                        Path.Combine(Path.GetTempPath(), "small.mp4"),
+                        "h264",
+                        7,
+                        VideoCompressionPolicy.Mebibyte / 2));
+                Assert.Equal(
+                    Visibility.Visible,
+                    Assert.IsType<Grid>(dialog.FindName("TargetSizeRow")).Visibility);
+                return dialog;
+            });
+        TryCapture(
+            "video-compression-dialog-busy",
+            outputDirectory,
+            () =>
+            {
+                var dialog = new VideoCompressionDialog(
+                    new VideoCompressionSource(
+                        "SF1234567890",
+                        "source.mp4",
+                        Path.Combine(Path.GetTempPath(), "source.mp4"),
+                        "h264",
+                        95,
+                        286L * VideoCompressionPolicy.Mebibyte));
+                InvokeDialogMethod(
+                    dialog,
+                    "ShowProgress",
+                    Path.Combine(Path.GetTempPath(), "source-transcoded.mp4"),
+                    143d);
+                return dialog;
+            });
+        TryCapture(
+            "video-compression-dialog-error",
+            outputDirectory,
+            () =>
+            {
+                var dialog = new VideoCompressionDialog(
+                    new VideoCompressionSource(
+                        "SF1234567890",
+                        "source.mp4",
+                        Path.Combine(Path.GetTempPath(), "source.mp4"),
+                        "h264",
+                        95,
+                        286L * VideoCompressionPolicy.Mebibyte));
+                InvokeDialogMethod(
+                    dialog,
+                    "ShowError",
+                    AppLanguage.Get("导出失败，请稍后重试"));
+                return dialog;
+            });
+        TryCapture(
+            "video-compression-dialog-disabled",
+            outputDirectory,
+            () =>
+            {
+                var dialog = new VideoCompressionDialog(
+                    new VideoCompressionSource(
+                        "SF1234567890",
+                        "source.mp4",
+                        Path.Combine(Path.GetTempPath(), "source.mp4"),
+                        "h264",
+                        95,
+                        286L * VideoCompressionPolicy.Mebibyte));
+                Assert.IsType<Grid>(
+                    dialog.FindName("ConfigurationPanel")).IsEnabled = false;
+                Assert.IsType<Button>(
+                    dialog.FindName("StartButton")).IsEnabled = false;
+                return dialog;
+            });
         // 扩展市场构造时会去拉远端目录，截图时容易被网络重试卡住，先跳过。
+    }
+
+    private static void InvokeDialogMethod(
+        VideoCompressionDialog dialog,
+        string methodName,
+        params object[] arguments)
+    {
+        System.Reflection.MethodInfo method = typeof(VideoCompressionDialog).GetMethod(
+            methodName,
+            System.Reflection.BindingFlags.Instance
+            | System.Reflection.BindingFlags.NonPublic)
+            ?? throw new MissingMethodException(
+                typeof(VideoCompressionDialog).FullName,
+                methodName);
+        method.Invoke(dialog, arguments);
     }
 
     private static void CaptureViewerHostSelection(string outputDirectory)
@@ -681,6 +1077,7 @@ public sealed class UiScreenshotTests
                 };
                 hosts.SelectedIndex = 0;
                 hosts.IsEnabled = false;
+                Assert.IsType<Button>(window.FindName("BindSelectedButton")).IsEnabled = true;
                 return window;
             });
     }
@@ -809,6 +1206,23 @@ public sealed class UiScreenshotTests
                 Assert.IsType<TextBlock>(window.FindName("OnlineStatusText")).Text = "在线";
                 return window;
             });
+    }
+
+    private static void CaptureNoCameraWorkstation(string outputDirectory)
+    {
+        TryCapture(
+            "no-camera-workstation",
+            outputDirectory,
+            () => new PrintWorkstationWindow(
+                new AppConfig
+                {
+                    DeploymentPreset = DeploymentPresets.MobileBackupHost,
+                    NodeId = "screenshot-host",
+                    NodeName = "电脑2"
+                },
+                openPlaybackOnStartup: false,
+                requestLanAccessOnStartup: false,
+                enableCloseBehaviorPrompt: false));
     }
 
     private static void CaptureRecentRecordingActions(string outputDirectory)
@@ -948,7 +1362,7 @@ public sealed class UiScreenshotTests
         PumpAnimations(window, TimeSpan.FromMilliseconds(120));
 
         var notice = Assert.IsType<TextBlock>(window.FindName("InlineNoticeText"));
-        Assert.Equal("Switched to: Return", notice.Text);
+        Assert.Equal(AppLanguage.Translate("已切换为: 退货"), notice.Text);
         Save(
             window,
             Path.Combine(outputDirectory, "floating-preview-mode-switch-en.png"));
@@ -1372,6 +1786,12 @@ public sealed class UiScreenshotTests
             window.Left = -20000;
             window.Top = -20000;
             ApplyContentHeight(window);
+            if (window is VideoCompressionDialog)
+            {
+                window.ShowActivated = false;
+                window.ShowInTaskbar = false;
+                window.Show();
+            }
             AttachToSource(window);
             if (window is TransferManagementWindow)
             {
@@ -1467,8 +1887,14 @@ public sealed class UiScreenshotTests
         window.UpdateLayout();
         if (content is FrameworkElement contentElement)
         {
-            contentElement.Measure(new Size(width, height));
-            contentElement.Arrange(new Rect(0, 0, width, height));
+            double contentWidth = contentElement.ActualWidth > 0
+                ? contentElement.ActualWidth
+                : width;
+            double contentHeight = contentElement.ActualHeight > 0
+                ? contentElement.ActualHeight
+                : height;
+            contentElement.Measure(new Size(contentWidth, contentHeight));
+            contentElement.Arrange(new Rect(0, 0, contentWidth, contentHeight));
             contentElement.UpdateLayout();
         }
         WpfLocalization.LocalizeTree(content);
@@ -1554,14 +1980,22 @@ public sealed class UiScreenshotTests
     {
         window.UpdateLayout();
         if (window.Content is not FrameworkElement content) return;
+        bool renderWindowVisual = window is VideoCompressionDialog
+            && window.IsLoaded
+            && window.ActualWidth > 0
+            && window.ActualHeight > 0;
         content.UpdateLayout();
-        int width = (int)Math.Ceiling(content.ActualWidth > 0 ? content.ActualWidth : window.Width);
-        int height = (int)Math.Ceiling(content.ActualHeight > 0 ? content.ActualHeight : window.Height);
+        int width = (int)Math.Ceiling(renderWindowVisual
+            ? window.ActualWidth
+            : content.ActualWidth > 0 ? content.ActualWidth : window.Width);
+        int height = (int)Math.Ceiling(renderWindowVisual
+            ? window.ActualHeight
+            : content.ActualHeight > 0 ? content.ActualHeight : window.Height);
         if (width <= 0 || height <= 0)
             return;
 
         var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(content);
+        bitmap.Render(renderWindowVisual ? window : content);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using FileStream stream = File.Create(path);
@@ -1613,30 +2047,11 @@ public sealed class UiScreenshotTests
 
     private static void RunOnStaThread(Action action)
     {
-        var traceListener = new System.Diagnostics.TextWriterTraceListener(
-            Path.Combine(Path.GetTempPath(), "packingproof-ui-trace.log"));
-        try
+        WpfTestHost.Run(() =>
         {
-            WpfTestHost.Run(() =>
-            {
-                System.Diagnostics.PresentationTraceSources.Refresh();
-                System.Diagnostics.PresentationTraceSources.ResourceDictionarySource.Switch.Level =
-                    System.Diagnostics.SourceLevels.All;
-                System.Diagnostics.PresentationTraceSources.ResourceDictionarySource.Listeners.Add(traceListener);
-
-                object? textPrimary = Application.Current?.TryFindResource("TextPrimary");
-                File.WriteAllText(
-                    Path.Combine(Path.GetTempPath(), "packingproof-ui-diag.txt"),
-                    $"resources={Application.Current?.Resources?.MergedDictionaries.Count} " +
-                    $"textPrimary={textPrimary?.GetType().Name}");
-                action();
-            }, TimeSpan.FromSeconds(60), "界面截图超时");
-        }
-        finally
-        {
-            traceListener.Flush();
-            traceListener.Close();
-        }
+            LoadAppResources();
+            action();
+        }, TimeSpan.FromSeconds(60), "界面截图超时");
     }
 
     private static void LoadAppResources()

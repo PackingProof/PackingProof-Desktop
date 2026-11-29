@@ -80,16 +80,16 @@ public partial class PlaybackWindow
         }
     }
 
-    private async void CompressVideo_Click(object sender, RoutedEventArgs e)
+    private async void OpenTranscodeDialog_Click(object sender, RoutedEventArgs e)
     {
         VideoItem? video = GetContextMenuItem(sender);
         if (video == null)
             return;
-        if (!video.CanCompress)
+        if (!video.CanTranscode)
         {
             AppDialog.Error(
                 this,
-                video.CompressBlockedHint,
+                video.TranscodeBlockedHint,
                 AppLanguage.Get("无法导出"));
             return;
         }
@@ -113,7 +113,7 @@ public partial class PlaybackWindow
                 return;
 
             ShowPlaybackToast(AppLanguage.Format(
-                "已生成导出压缩版本：{0}",
+                "已生成转码文件：{0}",
                 VideoCompressionPolicy.FormatFileSize(dialog.OutputSizeBytes)));
             await Task.Run(() => WindowsShellFileLocator.Locate(dialog.OutputPath));
         }

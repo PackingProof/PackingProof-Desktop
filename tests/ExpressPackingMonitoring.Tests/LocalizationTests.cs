@@ -731,7 +731,7 @@ public sealed class LocalizationTests
     }
 
     [Fact]
-    public void SettingsAboutRepositoryActionsUseSingleRow()
+    public void SettingsAboutUpdateActionUsesActionColumnAndRepositoryUsesConfiguredVisibility()
     {
         string path = Path.Combine(
             FindRepositoryRoot(),
@@ -740,16 +740,32 @@ public sealed class LocalizationTests
             "UI",
             "SettingsWindow.xaml");
         string xaml = File.ReadAllText(path);
+        int headerStart = xaml.IndexOf(
+            "Text=\"{loc:Localized App.ProductName}\"",
+            StringComparison.Ordinal);
         int start = xaml.IndexOf("Text=\"项目仓库\"", StringComparison.Ordinal);
         int end = xaml.IndexOf("Text=\"导出诊断日志\"", start, StringComparison.Ordinal);
-        Assert.True(start >= 0 && end > start, "无法定位关于页项目仓库操作区");
-        string section = xaml[start..end];
+        int rowStart = start < 0
+            ? -1
+            : xaml.LastIndexOf(
+                "<Grid x:Name=\"RepositorySettingsRow\"",
+                start,
+                StringComparison.Ordinal);
+        Assert.True(
+            headerStart >= 0 && rowStart > headerStart && start > rowStart && end > start,
+            "无法定位关于页操作区");
+        string header = xaml[headerStart..start];
+        string section = xaml[rowStart..end];
 
-        Assert.Contains("<ColumnDefinition Width=\"300\"/>", section, StringComparison.Ordinal);
-        Assert.Contains("<StackPanel Grid.Column=\"2\"", section, StringComparison.Ordinal);
-        Assert.Contains("Margin=\"0,0,8,0\"", section, StringComparison.Ordinal);
-        Assert.DoesNotContain("Margin=\"0,0,8,8\"", section, StringComparison.Ordinal);
-        Assert.DoesNotContain("WrapPanel", section, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"CheckUpdateButton\"", header, StringComparison.Ordinal);
+        Assert.Contains("Grid.Column=\"4\"", header, StringComparison.Ordinal);
+        Assert.DoesNotContain("x:Name=\"OpenRepositoryButton\"", header, StringComparison.Ordinal);
+        Assert.Contains(
+            "Visibility=\"{Binding HasRepository, Mode=OneWay, Converter={StaticResource BoolToVisibility}}\"",
+            section,
+            StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"OpenRepositoryButton\"", section, StringComparison.Ordinal);
+        Assert.DoesNotContain("x:Name=\"CheckUpdateButton\"", section, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -782,7 +798,7 @@ public sealed class LocalizationTests
 
         Assert.Contains("Text=\"{Binding Capabilities.OtherEditionNotice}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Grid.Row=\"1\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("Grid.ColumnSpan=\"3\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Grid.ColumnSpan=\"5\"", xaml, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1198,6 +1214,125 @@ public sealed class LocalizationTests
         thread.Start();
         thread.Join();
         if (failure != null) throw failure;
+    }
+
+    [Fact]
+    public void CameraRecognitionDistanceUsesExistingSliderComponents()
+    {
+        string path = Path.Combine(
+            FindRepositoryRoot(),
+            "src",
+            "ExpressPackingMonitoring",
+            "UI",
+            "SettingsWindow.xaml");
+        string xaml = File.ReadAllText(path);
+        int sliderStart = xaml.IndexOf(
+            "<Slider x:Name=\"CameraBarcodeRecognitionPercentSlider\"",
+            StringComparison.Ordinal);
+        Assert.True(sliderStart >= 0, "未找到摄像头识别距离滑条");
+
+        int rowStart = xaml.LastIndexOf(
+            "<Grid Style=\"{StaticResource SettingRowStyle}\"",
+            sliderStart,
+            StringComparison.Ordinal);
+        Assert.True(rowStart >= 0, "未找到摄像头识别距离设置行");
+        string row = xaml[rowStart..sliderStart];
+
+        Assert.Contains("Text=\"识别距离\"", row, StringComparison.Ordinal);
+        Assert.Contains("Text=\"较远条码可调向右\"", row, StringComparison.Ordinal);
+        Assert.Contains("Text=\"更近\"", row, StringComparison.Ordinal);
+        Assert.Contains("Text=\"更远\"", row, StringComparison.Ordinal);
+        Assert.DoesNotContain("%", row, StringComparison.Ordinal);
+        Assert.Contains(
+            "Converter={StaticResource CameraRecognitionDistanceLabelConverter}",
+            row,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Style=\"{StaticResource SliderValueTextStyle}\"",
+            row,
+            StringComparison.Ordinal);
+        Assert.Equal(
+            2,
+            row.Split(
+                "Style=\"{StaticResource SliderEndLabelStyle}\"",
+                StringSplitOptions.None).Length - 1);
+        string slider = xaml[sliderStart..Math.Min(xaml.Length, sliderStart + 1200)];
+        Assert.Contains("Style=\"{StaticResource SettingsSliderStyle}\"", slider, StringComparison.Ordinal);
+        Assert.Contains("Minimum=\"4\"", slider, StringComparison.Ordinal);
+        Assert.Contains("Maximum=\"13\"", slider, StringComparison.Ordinal);
+        Assert.Contains("TickFrequency=\"0.5\"", slider, StringComparison.Ordinal);
+        Assert.Contains("AutoToolTipPlacement=\"None\"", slider, StringComparison.Ordinal);
+        Assert.Contains(
+            "Converter={StaticResource CameraRecognitionDistanceConverter}",
+            slider,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("IsDirectionReversed=", slider, StringComparison.Ordinal);
+        Assert.Contains("Config.CameraBarcodeRecognitionPercent", slider, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SettingsSliderToolTipsUsePerSliderPrecision()
+    {
+        string path = Path.Combine(
+            FindRepositoryRoot(),
+            "src",
+            "ExpressPackingMonitoring",
+            "UI",
+            "SettingsWindow.xaml");
+        string xaml = File.ReadAllText(path);
+        int styleStart = xaml.IndexOf(
+            "<Style x:Key=\"SettingsSliderStyle\"",
+            StringComparison.Ordinal);
+        Assert.True(styleStart >= 0, "未找到设置页滑条样式");
+
+        int styleEnd = xaml.IndexOf("</Style>", styleStart, StringComparison.Ordinal);
+        Assert.True(styleEnd > styleStart, "设置页滑条样式没有结束标签");
+        string style = xaml[styleStart..styleEnd];
+        Assert.DoesNotContain("AutoToolTipPrecision", style, StringComparison.Ordinal);
+
+        string SliderBlock(string name)
+        {
+            int start = xaml.IndexOf($"x:Name=\"{name}\"", StringComparison.Ordinal);
+            Assert.True(start >= 0, $"未找到滑条 {name}");
+            int end = xaml.IndexOf("/>", start, StringComparison.Ordinal);
+            Assert.True(end > start, $"滑条 {name} 没有结束标签");
+            return xaml[start..(end + 2)];
+        }
+
+        string[] decimalSliders =
+        [
+            "SameCodePostRecordSecondsSlider",
+            "CameraSameBarcodeConfirmationSlider",
+            "CameraBarcodeRearmSlider",
+            "BarcodeCooldownSlider",
+            "ZoomDelaySlider",
+            "ZoomDurationSlider",
+            "AutoStopSlider",
+            "MaxDurationSlider",
+            "AiTtsSpeedSlider"
+        ];
+        foreach (string name in decimalSliders)
+        {
+            Assert.Contains(
+                "AutoToolTipPrecision=\"1\"",
+                SliderBlock(name),
+                StringComparison.Ordinal);
+        }
+
+        string[] integerSliders =
+        [
+            "CameraIdleSlider",
+            "ScannerAutoSubmitQuietSlider",
+            "TimeoutWarningSlider",
+            "TranscodeCacheSlider"
+        ];
+        foreach (string name in integerSliders)
+        {
+            Assert.DoesNotContain(
+                "AutoToolTipPrecision=",
+                SliderBlock(name),
+                StringComparison.Ordinal);
+        }
     }
 
     private sealed class RuntimeTextSource : System.ComponentModel.INotifyPropertyChanged

@@ -306,12 +306,12 @@
                       Style="{StaticResource AppMenuItemStyle}"
                       Click="OpenWebClipMenu_Click"
                       DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
-            <MenuItem Header="{loc:Localized 导出压缩版本…}"
+            <MenuItem Header="{loc:Localized 转码导出…}"
                       Style="{StaticResource AppMenuItemStyle}"
-                      Click="CompressVideo_Click"
+                      Click="OpenTranscodeDialog_Click"
                       DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
-                      IsEnabled="{Binding CanCompress}"
-                      ToolTip="{Binding CompressBlockedHint}"
+                      IsEnabled="{Binding CanTranscode}"
+                      ToolTip="{Binding TranscodeBlockedHint}"
                       ToolTipService.ShowOnDisabled="True"/>
             <Separator Style="{StaticResource AppSeparatorStyle}"/>
             <MenuItem Header="{Binding DeleteMenuText}"

@@ -139,7 +139,10 @@ namespace ExpressPackingMonitoring.ViewModels
                     settingsWin.SelectZoomTab();
                 var mainWindow = Application.Current?.MainWindow as MainWindow;
                 if (mainWindow != null) settingsWin.Owner = mainWindow;
-                settingsWin.ShowDialog();
+                if (App.StartWithoutMainWindowForTests)
+                    settingsWin.Show();
+                else
+                    settingsWin.ShowDialog();
 
                 // 设置页请求了"调整放大位置"：退回主画面进入放大取景框编辑。
                 // 放在 ShowDialog 之后：设置窗口是模态的，藏着它主窗口仍然是禁用的。
@@ -200,6 +203,9 @@ namespace ExpressPackingMonitoring.ViewModels
                         || Config.EnableCameraBarcodeEnhancedRecognition
                             != nextConfig.EnableCameraBarcodeEnhancedRecognition
                         || Config.EnableVisionObbSmartZoom != nextConfig.EnableVisionObbSmartZoom
+                        || Math.Abs(
+                            Config.CameraBarcodeRecognitionPercent
+                            - nextConfig.CameraBarcodeRecognitionPercent) > 0.001
                         || Config.CameraBarcodeRecognitionChannel
                             != nextConfig.CameraBarcodeRecognitionChannel;
                     bool cameraBarcodeRecognitionWillEnable =

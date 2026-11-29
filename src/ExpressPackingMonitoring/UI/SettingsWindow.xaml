@@ -18,6 +18,8 @@
         <local:VideoQualityLabelConverter x:Key="VideoQualityLabelConverter"/>
         <local:AnyTrueConverter x:Key="AnyTrueConverter"/>
         <local:AdvancedModeTextConverter x:Key="AdvancedModeTextConverter"/>
+        <local:CameraRecognitionDistanceConverter x:Key="CameraRecognitionDistanceConverter"/>
+        <local:CameraRecognitionDistanceLabelConverter x:Key="CameraRecognitionDistanceLabelConverter"/>
         <local:RecordingCacheLocationConverter x:Key="RecordingCacheLocationConverter"/>
         <!-- 【必需】1. GroupTitle: 用于每个页签顶部的巨大标题 -->
         <Style x:Key="GroupTitle" TargetType="TextBlock">
@@ -1675,7 +1677,7 @@
                                                 <TextBlock Text="{Binding ElementName=SameCodePostRecordSecondsSlider, Path=Value, StringFormat={}{0:F1} 秒}" Style="{StaticResource SliderValueTextStyle}" HorizontalAlignment="Center"/>
                                                 <TextBlock Text="更晚" Style="{StaticResource SliderEndLabelStyle}" HorizontalAlignment="Right"/>
                                             </Grid>
-                                            <Slider x:Name="SameCodePostRecordSecondsSlider" Style="{StaticResource SettingsSliderStyle}" Minimum="0" Maximum="5" TickFrequency="0.5" Value="{Binding Config.SameCodePostRecordSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                            <Slider x:Name="SameCodePostRecordSecondsSlider" Style="{StaticResource SettingsSliderStyle}" Minimum="0" Maximum="5" TickFrequency="0.5" AutoToolTipPrecision="1" Value="{Binding Config.SameCodePostRecordSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         </StackPanel>
                                     </Grid>
 
@@ -1767,6 +1769,44 @@
                                                   Cursor="Hand"/>
                                     </Grid>
 
+                                    <Grid Style="{StaticResource SettingRowStyle}"
+                                          IsEnabled="{Binding CanUseEnhancedRecognitionForSelectedBarcodeSource}"
+                                          Visibility="{Binding Capabilities.CanUseCameraBarcode, Converter={StaticResource BoolToVisibility}}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="24"/>
+                                            <ColumnDefinition Width="260"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,16,0">
+                                            <TextBlock Text="识别距离" Style="{StaticResource FieldLabelStyle}"/>
+                                            <TextBlock Text="较远条码可调向右" Style="{StaticResource FieldHintStyle}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <Grid>
+                                                <TextBlock Text="更近"
+                                                           Style="{StaticResource SliderEndLabelStyle}"
+                                                           HorizontalAlignment="Left"/>
+                                                <TextBlock x:Name="CameraBarcodeRecognitionValueText"
+                                                           Text="{Binding ElementName=CameraBarcodeRecognitionPercentSlider, Path=Value, Converter={StaticResource CameraRecognitionDistanceLabelConverter}}"
+                                                           Style="{StaticResource SliderValueTextStyle}"
+                                                           HorizontalAlignment="Center"/>
+                                                <TextBlock Text="更远"
+                                                           Style="{StaticResource SliderEndLabelStyle}"
+                                                           HorizontalAlignment="Right"/>
+                                            </Grid>
+                                            <Slider x:Name="CameraBarcodeRecognitionPercentSlider"
+                                                    AutomationProperties.Name="识别距离"
+                                                    Style="{StaticResource SettingsSliderStyle}"
+                                                    Minimum="4"
+                                                    Maximum="13"
+                                                    TickFrequency="0.5"
+                                                    AutoToolTipPlacement="None"
+                                                    ToolTip="{Binding Text, ElementName=CameraBarcodeRecognitionValueText}"
+                                                    ToolTipService.InitialShowDelay="0"
+                                                    Value="{Binding Config.CameraBarcodeRecognitionPercent, Converter={StaticResource CameraRecognitionDistanceConverter}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                    </Grid>
+
                                     <Grid Style="{StaticResource AdvancedSettingRowStyle}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
@@ -1811,6 +1851,7 @@
                                                     Minimum="0.5"
                                                     Maximum="10"
                                                     TickFrequency="0.5"
+                                                    AutoToolTipPrecision="1"
                                                     Value="{Binding Config.CameraSameBarcodeConfirmationSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         </StackPanel>
                                     </Grid>
@@ -1862,6 +1903,7 @@
                                                     Minimum="1"
                                                     Maximum="30"
                                                     TickFrequency="0.5"
+                                                    AutoToolTipPrecision="1"
                                                     Value="{Binding Config.CameraBarcodeRearmSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         </StackPanel>
                                     </Grid>
@@ -2102,7 +2144,7 @@
                                                  <TextBlock Text="更稳妥" Style="{StaticResource SliderEndLabelStyle}" HorizontalAlignment="Right"/>
                                              </Grid>
                                              <Slider x:Name="BarcodeCooldownSlider" Style="{StaticResource SettingsSliderStyle}"
-                                                     Minimum="0.5" Maximum="10" TickFrequency="0.5"
+                                                     Minimum="0.5" Maximum="10" TickFrequency="0.5" AutoToolTipPrecision="1"
                                                      Value="{Binding Config.BarcodeCooldownSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                          </StackPanel>
                                      </Grid>
@@ -2253,6 +2295,7 @@
                                                     Minimum="0"
                                                     Maximum="5"
                                                     TickFrequency="0.5"
+                                                    AutoToolTipPrecision="1"
                                                     Value="{Binding Config.ZoomDelaySeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         </StackPanel>
                                     </Grid>
@@ -2281,6 +2324,7 @@
                                                     Minimum="0"
                                                     Maximum="5"
                                                     TickFrequency="0.5"
+                                                    AutoToolTipPrecision="1"
                                                     Value="{Binding Config.ZoomDurationSeconds, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         </StackPanel>
                                     </Grid>
@@ -2859,6 +2903,7 @@
                                                     Minimum="0.1"
                                                     Maximum="60"
                                                     TickFrequency="0.5"
+                                                    AutoToolTipPrecision="1"
                                                     Value="{Binding Config.AutoStopMinutes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         </StackPanel>
                                     </Grid>
@@ -2938,6 +2983,7 @@
                                                     Minimum="0.1"
                                                     Maximum="60"
                                                     TickFrequency="0.5"
+                                                    AutoToolTipPrecision="1"
                                                     Value="{Binding Config.MaxDurationMinutes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                         </StackPanel>
                                     </Grid>
@@ -3165,7 +3211,7 @@
                                             IsEnabled="{Binding IsChecked, ElementName=SoundPromptCheckBox, TargetNullValue=False}">
                                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
                                          <StackPanel Margin="0,0,16,0"><TextBlock Text="语速" Style="{StaticResource FieldLabelStyle}"/><TextBlock Text="调整播报快慢" Style="{StaticResource FieldHintStyle}"/></StackPanel>
-                                         <StackPanel Grid.Column="2"><Grid><TextBlock Text="更慢" Style="{StaticResource SliderEndLabelStyle}" HorizontalAlignment="Left"/><TextBlock Text="{Binding ElementName=AiTtsSpeedSlider, Path=Value, StringFormat={}{0:F1} 倍}" Style="{StaticResource SliderValueTextStyle}" HorizontalAlignment="Center"/><TextBlock Text="更快" Style="{StaticResource SliderEndLabelStyle}" HorizontalAlignment="Right"/></Grid><Slider x:Name="AiTtsSpeedSlider" Style="{StaticResource SettingsSliderStyle}" Minimum="0.5" Maximum="2.0" TickFrequency="0.1" Value="{Binding Config.AiTtsSpeed, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
+                                         <StackPanel Grid.Column="2"><Grid><TextBlock Text="更慢" Style="{StaticResource SliderEndLabelStyle}" HorizontalAlignment="Left"/><TextBlock Text="{Binding ElementName=AiTtsSpeedSlider, Path=Value, StringFormat={}{0:F1} 倍}" Style="{StaticResource SliderValueTextStyle}" HorizontalAlignment="Center"/><TextBlock Text="更快" Style="{StaticResource SliderEndLabelStyle}" HorizontalAlignment="Right"/></Grid><Slider x:Name="AiTtsSpeedSlider" Style="{StaticResource SettingsSliderStyle}" Minimum="0.5" Maximum="2.0" TickFrequency="0.1" AutoToolTipPrecision="1" Value="{Binding Config.AiTtsSpeed, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
                                      </Grid>
 
                                     <Grid Style="{StaticResource AdvancedSettingRowStyle}"
@@ -4001,6 +4047,8 @@
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="16"/>
                                             <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="24"/>
+                                            <ColumnDefinition Width="300"/>
                                         </Grid.ColumnDefinitions>
                                         <Border Width="84"
                                                 Height="84"
@@ -4036,8 +4084,15 @@
                                                        Foreground="{DynamicResource TextSecondary}"
                                                        TextWrapping="Wrap"/>
                                         </StackPanel>
+                                        <Button x:Name="CheckUpdateButton"
+                                                Grid.Column="4"
+                                                Content="检查更新"
+                                                Click="CheckUpdate_Click"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Center"/>
                                         <TextBlock Grid.Row="1"
-                                                   Grid.ColumnSpan="3"
+                                                   Grid.ColumnSpan="5"
                                                    Text="{Binding Capabilities.OtherEditionNotice}"
                                                    Visibility="{Binding Capabilities.HasOtherEditionData, Converter={StaticResource BoolToVisibility}}"
                                                    Margin="0,12,0,0"
@@ -4046,7 +4101,9 @@
                                                    TextWrapping="Wrap"/>
                                     </Grid>
 
-                                    <Grid Style="{StaticResource SettingRowStyle}">
+                                    <Grid x:Name="RepositorySettingsRow"
+                                          Style="{StaticResource SettingRowStyle}"
+                                          Visibility="{Binding HasRepository, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="24"/>
@@ -4057,20 +4114,13 @@
                                             <TextBlock Text="打开 GitHub 仓库，查看源码、发布记录和问题反馈"
                                                        Style="{StaticResource FieldHintStyle}"/>
                                         </StackPanel>
-                                        <StackPanel Grid.Column="2"
-                                                    Orientation="Horizontal"
-                                                    VerticalAlignment="Center">
-                                            <Button x:Name="CheckUpdateButton"
-                                                    Content="检查更新"
-                                                    Click="CheckUpdate_Click"
-                                                    Style="{StaticResource SecondaryButtonStyle}"
-                                                    Margin="0,0,8,0"/>
-                                            <Button x:Name="OpenRepositoryButton"
-                                                    Content="打开仓库"
-                                                    Click="OpenRepository_Click"
-                                                    Style="{StaticResource SecondaryButtonStyle}"
-                                                    Margin="0"/>
-                                        </StackPanel>
+                                        <Button x:Name="OpenRepositoryButton"
+                                                Grid.Column="2"
+                                                Content="打开仓库"
+                                                Click="OpenRepository_Click"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Center"/>
                                     </Grid>
 
                                     <Grid Style="{StaticResource SettingRowStyle}">

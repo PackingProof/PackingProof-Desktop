@@ -60,8 +60,7 @@ public static class ProductWebRouteGroups
             WebAuthScope.WebAccessKey,
             [
                 ProductCapabilityId.MediaLibrary,
-                ProductCapabilityId.RemoteMediaAccess,
-                ProductCapabilityId.PhotoCapture
+                ProductCapabilityId.RemoteMediaAccess
             ]),
         Group(
             "compress",

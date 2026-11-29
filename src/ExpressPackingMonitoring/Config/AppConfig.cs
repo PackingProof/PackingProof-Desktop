@@ -472,6 +472,8 @@ namespace ExpressPackingMonitoring.Config
         public bool EnableCameraBarcodeRecognition { get; set; } = false;
         // 面单上只有二维码时打开：二维码解码文本按条码文本处理，走同一套校验与录制决策，不做内容解析
         public bool EnableCameraBarcodeQrCode { get; set; } = false;
+        // 摄像头条码识别阈值：直接保存画面对角线百分比，8.5% 保持历史实测行为
+        public double CameraBarcodeRecognitionPercent { get; set; } = 8.5;
         public bool EnableSameBarcodeStopRecording { get; set; } = false;
         public bool EnableEventRecordingBuffer { get; set; } = false;
         // 原始帧预录容量，按当前摄像头规格换算为预计秒数。0 表示不预录，只保留同码收尾
@@ -1221,6 +1223,19 @@ namespace ExpressPackingMonitoring.Config
             if (System.Math.Abs(config.CameraSameBarcodeConfirmationSeconds - normalizedCameraSameBarcodeConfirmationSeconds) > 0.001)
             {
                 config.CameraSameBarcodeConfirmationSeconds = normalizedCameraSameBarcodeConfirmationSeconds;
+                changed = true;
+            }
+
+            double normalizedCameraBarcodeRecognitionPercent = System.Math.Clamp(
+                config.CameraBarcodeRecognitionPercent,
+                4.0,
+                13.0);
+            if (System.Math.Abs(
+                    config.CameraBarcodeRecognitionPercent
+                    - normalizedCameraBarcodeRecognitionPercent) > 0.001)
+            {
+                config.CameraBarcodeRecognitionPercent =
+                    normalizedCameraBarcodeRecognitionPercent;
                 changed = true;
             }
 

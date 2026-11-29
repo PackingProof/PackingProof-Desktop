@@ -25,6 +25,7 @@ public sealed class PlaybackWindowRenderTests
     {
         WpfTestHost.Run(() =>
         {
+            LoadAppResources();
             action();
         }, TimeSpan.FromSeconds(60), "STA 线程执行超时");
     }

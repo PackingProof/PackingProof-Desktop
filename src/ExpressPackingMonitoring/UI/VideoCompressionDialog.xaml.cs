@@ -27,6 +27,7 @@ public partial class VideoCompressionDialog : Window
     private bool _hasPendingSuccess;
     private bool _suppressTargetChange;
     private bool _isInitialized;
+    private readonly double _minimumTargetMb;
     private long _autoTargetBytes;
     private int? _selectedPresetPercent;
 
@@ -41,12 +42,25 @@ public partial class VideoCompressionDialog : Window
         _service = service ?? new VideoCompressionService();
         _av1Encoder = VideoCompressionPolicy.ResolveValidatedAv1Encoder(
             validatedEncoders);
-        TargetSizeSlider.Minimum = VideoCompressionPolicy.MinimumTargetSizeMb;
+        double sourceMb = source.FileSizeBytes / (double)VideoCompressionPolicy.Mebibyte;
+        _minimumTargetMb = VideoCompressionPolicy.MinimumTargetSizeMb;
+        double tickFrequency = sourceMb switch
+        {
+            < 1 => 0.001,
+            < 10 => 0.01,
+            < 100 => 0.1,
+            < 1000 => 1,
+            _ => 10
+        };
+        TargetSizeSlider.Minimum = _minimumTargetMb;
         TargetSizeSlider.Maximum = Math.Max(
-            VideoCompressionPolicy.MinimumTargetSizeMb,
+            _minimumTargetMb,
             Math.Min(
                 VideoCompressionPolicy.MaximumTargetSizeMb,
-                source.FileSizeBytes / (double)VideoCompressionPolicy.Mebibyte));
+                sourceMb));
+        TargetSizeSlider.TickFrequency = tickFrequency;
+        TargetSizeSlider.SmallChange = tickFrequency;
+        TargetSizeSlider.LargeChange = Math.Max(tickFrequency, sourceMb / 10);
 
         OrderText.Text = string.IsNullOrWhiteSpace(source.OrderId)
             ? AppLanguage.Get("未识别面单")
@@ -147,7 +161,7 @@ public partial class VideoCompressionDialog : Window
         }
 
         double targetMb = Math.Max(
-            VideoCompressionPolicy.MinimumTargetSizeMb,
+            _minimumTargetMb,
             Math.Round(
                 _source.FileSizeBytes / (double)VideoCompressionPolicy.Mebibyte
                 * percent
@@ -235,7 +249,7 @@ public partial class VideoCompressionDialog : Window
             initialDirectory = Path.GetDirectoryName(_source.FilePath) ?? "";
         var saveDialog = new SaveFileDialog
         {
-            Title = AppLanguage.Get("保存导出压缩版本"),
+            Title = AppLanguage.Get("保存转码文件"),
             Filter = AppLanguage.Get("MP4 视频 (*.mp4)|*.mp4"),
             DefaultExt = ".mp4",
             AddExtension = true,
@@ -256,7 +270,7 @@ public partial class VideoCompressionDialog : Window
                 Path.GetFullPath(_source.FilePath),
                 StringComparison.OrdinalIgnoreCase))
         {
-            ShowError(AppLanguage.Get("导出压缩版本必须保存为另一个 MP4 文件"));
+            ShowError(AppLanguage.Get("转码输出必须保存为另一个 MP4 文件"));
             return;
         }
 
@@ -433,11 +447,11 @@ public partial class VideoCompressionDialog : Window
         _suppressTargetChange = true;
         TargetSizeSlider.Value = Math.Clamp(
             targetMb,
-            TargetSizeSlider.Minimum,
+            _minimumTargetMb,
             TargetSizeSlider.Maximum);
         _suppressTargetChange = false;
         _autoTargetBytes = isAutomatic
-            ? VideoCompressionPolicy.MbToBytes(targetMb)
+            ? VideoCompressionPolicy.MbToBytes(TargetSizeSlider.Value)
             : 0;
         UpdateEstimate();
     }
@@ -446,11 +460,11 @@ public partial class VideoCompressionDialog : Window
     {
         targetBytes = 0;
         targetMb = TargetSizeSlider.Value;
-        if (!VideoCompressionPolicy.IsTargetWithinSupportedRange(targetMb))
+        if (!IsTargetWithinDialogRange(targetMb))
         {
             ShowError(AppLanguage.Format(
                 "目标大小必须在 {0} 到 {1} MB 之间",
-                VideoCompressionPolicy.MinimumTargetSizeMb,
+                _minimumTargetMb,
                 VideoCompressionPolicy.MaximumTargetSizeMb));
             return false;
         }
@@ -474,13 +488,13 @@ public partial class VideoCompressionDialog : Window
     {
         HideError();
         double targetMb = TargetSizeSlider.Value;
-        if (!VideoCompressionPolicy.IsTargetWithinSupportedRange(targetMb))
+        if (!IsTargetWithinDialogRange(targetMb))
         {
             UpdatePresetHighlight(null);
             EstimatedSizeText.Text = "—";
             EstimateDetailText.Text = AppLanguage.Format(
                 "请输入 {0} 到 {1} MB",
-                VideoCompressionPolicy.MinimumTargetSizeMb,
+                _minimumTargetMb,
                 VideoCompressionPolicy.MaximumTargetSizeMb);
             StartButton.IsEnabled = false;
             return;
@@ -517,6 +531,12 @@ public partial class VideoCompressionDialog : Window
         StartButton.IsEnabled = true;
     }
 
+    private bool IsTargetWithinDialogRange(double targetMb) =>
+        !double.IsNaN(targetMb)
+        && !double.IsInfinity(targetMb)
+        && targetMb >= _minimumTargetMb
+        && targetMb <= VideoCompressionPolicy.MaximumTargetSizeMb;
+
     private void UpdatePresetHighlight(long? targetBytes)
     {
         int? activePercent = _selectedPresetPercent
@@ -546,8 +566,6 @@ public partial class VideoCompressionDialog : Window
         StartButton.Visibility = Visibility.Collapsed;
         CancelButton.IsEnabled = true;
         CancelButton.Content = AppLanguage.Get("取消导出");
-        DialogTitleText.Text = AppLanguage.Get("正在导出压缩版本");
-        DialogSubtitleText.Text = AppLanguage.Get("正在处理录像，请稍候");
         OutputHintText.Text = Path.GetFileName(outputPath);
         ProgressSummaryText.Text = AppLanguage.Get("正在准备压缩");
         ProgressDetailText.Text = AppLanguage.Format(
@@ -566,8 +584,6 @@ public partial class VideoCompressionDialog : Window
         StartButton.IsEnabled = true;
         CancelButton.IsEnabled = true;
         CancelButton.Content = AppLanguage.Get("取消");
-        DialogTitleText.Text = AppLanguage.Get("导出压缩版本");
-        DialogSubtitleText.Text = AppLanguage.Get("生成较小的新文件，不修改原录像");
         OutputHintText.Text = AppLanguage.Get("原录像不会被修改");
     }
 
@@ -582,7 +598,7 @@ public partial class VideoCompressionDialog : Window
             VideoCompressionStage.Preparing => AppLanguage.Get("正在准备压缩"),
             VideoCompressionStage.VerifyingSize => AppLanguage.Get("正在确认输出大小"),
             VideoCompressionStage.Retrying => AppLanguage.Get("正在重新压缩以缩小文件"),
-            VideoCompressionStage.Publishing => AppLanguage.Get("正在保存导出压缩版本"),
+            VideoCompressionStage.Publishing => AppLanguage.Get("正在保存转码文件"),
             _ => AppLanguage.Format("正在压缩 {0}%", Math.Clamp(value.Percent, 0, 100))
         };
         if (value.Stage == VideoCompressionStage.Preparing)
@@ -625,7 +641,7 @@ public partial class VideoCompressionDialog : Window
             VideoCompressionFailureKind.TranscodeTimeout =>
                 AppLanguage.Get("视频处理超时，已停止压缩"),
             VideoCompressionFailureKind.InvalidOutput =>
-                AppLanguage.Get("导出压缩版本必须保存为另一个 MP4 文件"),
+                AppLanguage.Get("转码输出必须保存为另一个 MP4 文件"),
             _ => AppLanguage.Get("视频处理失败")
         };
 

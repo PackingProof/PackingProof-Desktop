@@ -1,4 +1,6 @@
+using ExpressPackingMonitoring.Config;
 using ExpressPackingMonitoring.UI;
+using ExpressPackingMonitoring.ViewModels;
 using System.Windows.Input;
 using Xunit;
 
@@ -211,6 +213,38 @@ public sealed class PlaybackInteractionPolicyTests
     }
 
     [Fact]
+    public void RecordingWorkstationWebClip_UsesBoundHostAndRemoteRecordId()
+    {
+        var config = new AppConfig
+        {
+            DeploymentPreset = DeploymentPresets.RecordingWorkstation,
+            LastKnownHostAddress = "192.168.1.20:5280",
+            LastKnownHostWebAccessKey = "view-key"
+        };
+        var video = new VideoItem
+        {
+            RecordId = 7,
+            RemoteRecordId = 88,
+            OrderId = "AUTO-88",
+            FileName = "record.mp4",
+            DurationSeconds = 9,
+            VideoCodec = "h265"
+        };
+
+        string? url = MainViewModel.BuildBoundHostWebClipUrl(config, video);
+
+        Assert.NotNull(url);
+        Assert.StartsWith(
+            "http://192.168.1.20:5280/?key=view-key&action=clip&videoId=88",
+            url,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("videoId=7", url, StringComparison.Ordinal);
+        Assert.Null(MainViewModel.BuildBoundHostWebClipUrl(
+            config,
+            new VideoItem { RecordId = 7, RemoteRecordId = 0 }));
+    }
+
+    [Fact]
     public void BackupHostLocalPlayback_WiresClipButtonToLoopbackWebPlayback()
     {
         string source = ReadProjectFile(
@@ -295,9 +329,10 @@ public sealed class PlaybackInteractionPolicyTests
             mediaViewModel,
             StringComparison.Ordinal);
         Assert.Contains(
-            "webClipUrlProvider: WebServerModePolicy.ProvidesWebPlayback(webServerMode)",
+            "webClipUrlProvider:",
             mediaViewModel,
             StringComparison.Ordinal);
+        Assert.Contains("|| IsRecordingWorkstation", mediaViewModel, StringComparison.Ordinal);
         Assert.Contains("function initClipDeepLink()", webIndex, StringComparison.Ordinal);
         Assert.Contains("params.get('action')!=='clip'", webIndex, StringComparison.Ordinal);
         Assert.Contains("id=\"clipSuccessPanel\"", webIndex, StringComparison.Ordinal);

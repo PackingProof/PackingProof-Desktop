@@ -78,6 +78,153 @@ public sealed class NoCameraWorkstationTests : IDisposable
         Assert.Contains(labels, label => (string?)label.Attribute("Text") == "{loc:Localized 累计}");
     }
 
+    [Fact]
+    public void SummaryActionButtons_UseSharedStyleInRecordingAndBackupWindows()
+    {
+        const string sharedStyle = "SummaryActionButtonStyle";
+        string theme = ReadRepositoryFile(
+            "src", "ExpressPackingMonitoring",
+            "Themes",
+            "ButtonTheme.xaml");
+        string mainWindow = ReadRepositoryFile(
+            "src", "ExpressPackingMonitoring",
+            "UI",
+            "MainWindow.xaml");
+        string backupWindow = ReadRepositoryFile(
+            "src", "ExpressPackingMonitoring",
+            "Workstations",
+            "PrintWorkstationWindow.xaml");
+
+        Assert.Contains(
+            $"x:Key=\"{sharedStyle}\"",
+            theme,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            $"Style=\"{{StaticResource {sharedStyle}}}\"",
+            mainWindow,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            $"Style=\"{{StaticResource {sharedStyle}}}\"",
+            backupWindow,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "x:Key=\"SummaryButtonStyle\"",
+            backupWindow,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "x:Key=\"SummaryBarBorderStyle\"",
+            theme,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Value=\"{DynamicResource ActionHoverBackground}\"",
+            theme,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Value=\"{DynamicResource ActionHoverBorder}\"",
+            theme,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Padding=\"{TemplateBinding Padding}\"",
+            theme,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "x:Key=\"SummaryActionIconStyle\"",
+            theme,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "x:Key=\"SummaryActionStrokeIconStyle\"",
+            theme,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Value=\"{DynamicResource ActionHoverForeground}\"",
+            theme,
+            StringComparison.Ordinal);
+        AssertSummaryActionButtonHasNoKeyboardFocusBorder(theme);
+        Assert.Contains(
+            "Style=\"{StaticResource SummaryBarBorderStyle}\"",
+            mainWindow,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Style=\"{StaticResource SummaryBarBorderStyle}\"",
+            backupWindow,
+            StringComparison.Ordinal);
+        AssertSummaryActionButtonsUsePointerRelease(mainWindow);
+        AssertSummaryActionButtonsUsePointerRelease(backupWindow);
+        AssertSettingsIconUsesAccent(mainWindow, "SettingsButton");
+        AssertSettingsIconUsesAccent(backupWindow, "SettingsButton");
+    }
+
+    private static void AssertSummaryActionButtonsUsePointerRelease(string xaml)
+    {
+        const string presentationNamespace =
+            "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        const string xamlNamespace =
+            "http://schemas.microsoft.com/winfx/2006/xaml";
+        XElement[] buttons = XDocument.Parse(xaml)
+            .Descendants(XName.Get("Button", presentationNamespace))
+            .Where(element => string.Equals(
+                (string?)element.Attribute("Style"),
+                "{StaticResource SummaryActionButtonStyle}",
+                StringComparison.Ordinal))
+            .ToArray();
+        Assert.Equal(3, buttons.Length);
+        Assert.All(buttons, button =>
+        {
+            Assert.NotNull(button.Attribute(
+                XName.Get("Name", xamlNamespace)));
+            Assert.Equal(
+                "SummaryActionButton_PreviewMouseLeftButtonUp",
+                (string?)button.Attribute("PreviewMouseLeftButtonUp"));
+        });
+    }
+
+    private static void AssertSettingsIconUsesAccent(string xaml, string buttonName)
+    {
+        const string presentationNamespace =
+            "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        const string xamlNamespace =
+            "http://schemas.microsoft.com/winfx/2006/xaml";
+        XElement button = Assert.Single(
+            XDocument.Parse(xaml).Descendants(XName.Get(
+                "Button",
+                presentationNamespace)),
+            element => string.Equals(
+                (string?)element.Attribute(XName.Get("Name", xamlNamespace)),
+                buttonName,
+                StringComparison.Ordinal));
+        XElement icon = button.Descendants(XName.Get(
+            "Path",
+            presentationNamespace)).First(element =>
+            ((string?)element.Attribute("Data"))?.Contains(
+                "FluentSettingsIcon",
+                StringComparison.Ordinal) == true);
+        Assert.Equal(
+            "{StaticResource SummaryActionIconStyle}",
+            (string?)icon.Attribute("Style"));
+    }
+
+    private static void AssertSummaryActionButtonHasNoKeyboardFocusBorder(string theme)
+    {
+        const string presentationNamespace =
+            "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        const string xamlNamespace =
+            "http://schemas.microsoft.com/winfx/2006/xaml";
+        XElement style = Assert.Single(
+            XDocument.Parse(theme).Descendants(XName.Get(
+                "Style",
+                presentationNamespace)),
+            element => string.Equals(
+                (string?)element.Attribute(XName.Get("Key", xamlNamespace)),
+                "SummaryActionButtonStyle",
+                StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            style.Descendants(XName.Get("Trigger", presentationNamespace)),
+            element => string.Equals(
+                (string?)element.Attribute("Property"),
+                "IsKeyboardFocused",
+                StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(0, false, "0")]
     [InlineData(999, false, "999")]
@@ -147,13 +294,13 @@ public sealed class NoCameraWorkstationTests : IDisposable
         Assert.DoesNotContain("x:Name=\"LanAddressTextBlock\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("x:Name=\"CopyLanAddressButton\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("x:Name=\"StoragePathTextBlock\"", xaml, StringComparison.Ordinal);
-        Assert.Equal(2, xaml.Split("Style=\"{StaticResource CardStyle}\"", StringSplitOptions.None).Length - 1);
+        Assert.Equal(1, xaml.Split("Style=\"{StaticResource CardStyle}\"", StringSplitOptions.None).Length - 1);
         Assert.Contains("FluentDatabaseIcon", xaml, StringComparison.Ordinal);
         Assert.Matches(
             "x:Name=\"ConnectPhoneButton\"[\\s\\S]*?FluentWifiIcon",
             xaml);
         Assert.Contains("FluentArrowSwapIcon", xaml, StringComparison.Ordinal);
-        Assert.Contains("FluentVideoIcon", xaml, StringComparison.Ordinal);
+        Assert.Contains("FluentHistoryIcon", xaml, StringComparison.Ordinal);
         Assert.Contains("FluentSettingsIcon", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("打印工位", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("我没有电脑摄像头", xaml, StringComparison.Ordinal);
@@ -389,6 +536,32 @@ public sealed class NoCameraWorkstationTests : IDisposable
     }
 
     [Fact]
+    public void MobileBackupHostDesktopPlaybackIncludesPhotoLibrary()
+    {
+        string windowSource = ReadRepositoryFile(
+            "src", "ExpressPackingMonitoring",
+            "Workstations",
+            "PrintWorkstationWindow.xaml.cs");
+        string hostSource = ReadRepositoryFile(
+            "src", "ExpressPackingMonitoring",
+            "Services",
+            "NoCameraWorkstationHost.cs");
+
+        Assert.Contains(
+            "photoStore: _host.PhotoStore",
+            windowSource,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "deleteRecordingHandler: DeleteRecordingPackageAsync",
+            windowSource,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "internal PhotoStore PhotoStore =>",
+            hostSource,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void SharedSettingsWindowDoesNotRetainMainViewModel()
     {
         Type[] fieldTypes = typeof(SettingsWindow)
@@ -490,6 +663,159 @@ public sealed class NoCameraWorkstationTests : IDisposable
                     $"127.0.0.1:{port}",
                     TestContext.Current.CancellationToken);
             Assert.True(order.Sent, order.ErrorMessage);
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    [Fact]
+    public async Task HostMediaLibraryIncludesStandaloneAndRecordingPhotos()
+    {
+        string directory = CreateTempDirectory();
+        int port = GetFreeTcpPort();
+        string databasePath = Path.Combine(directory, "videos.db");
+        string recordings = Path.Combine(directory, "recordings");
+        Directory.CreateDirectory(recordings);
+        string videoPath = Path.Combine(recordings, "MAN_PHOTO_TEST_Ship.mp4");
+        File.WriteAllBytes(videoPath, [0x00]);
+        long recordingId;
+        using (var database = new VideoDatabase(databasePath))
+        {
+            recordingId = database.InsertVideoRecord(
+                "MAN_PHOTO_TEST",
+                "发货",
+                "h265",
+                "libx265",
+                videoPath,
+                DateTime.Now.AddMinutes(-1));
+            database.UpdateVideoRecordOnStop(
+                recordingId,
+                DateTime.Now,
+                10,
+                1,
+                "手动");
+        }
+
+        var photoStore = new PhotoStore(databasePath);
+        string linkedPhoto1 = Path.Combine(recordings, "Photo_MAN_PHOTO_TEST_01_Ship.jpg");
+        string linkedPhoto2 = Path.Combine(recordings, "Photo_MAN_PHOTO_TEST_02_Ship.jpg");
+        string standalonePhoto = Path.Combine(recordings, "Photo_STANDALONE_01_Ship.jpg");
+        File.WriteAllBytes(linkedPhoto1, [0xFF, 0xD8, 0xFF, 0xD9]);
+        File.WriteAllBytes(linkedPhoto2, [0xFF, 0xD8, 0xFF, 0xD9]);
+        File.WriteAllBytes(standalonePhoto, [0xFF, 0xD8, 0xFF, 0xD9]);
+        photoStore.Add(
+            "MAN_PHOTO_TEST",
+            "发货",
+            linkedPhoto1,
+            "device-1",
+            "电脑2",
+            1920,
+            1080,
+            4,
+            DateTimeOffset.Now.AddMinutes(-2),
+            recordingRecordId: recordingId);
+        photoStore.Add(
+            "MAN_PHOTO_TEST",
+            "发货",
+            linkedPhoto2,
+            "device-1",
+            "电脑2",
+            1920,
+            1080,
+            4,
+            DateTimeOffset.Now.AddMinutes(-1),
+            recordingRecordId: recordingId);
+        photoStore.Add(
+            "STANDALONE",
+            "发货",
+            standalonePhoto,
+            "device-1",
+            "电脑2",
+            1280,
+            720,
+            4,
+            DateTimeOffset.Now);
+
+        var config = new AppConfig
+        {
+            WebServerPort = port,
+            WebAccessKey = AccessKey,
+            MobileBackupComputerId = Guid.NewGuid().ToString(),
+            StorageLocations = [new StorageLocation { Path = recordings, Priority = 1 }]
+        };
+
+        try
+        {
+            using var host = new NoCameraWorkstationHost(
+                config,
+                databasePath,
+                Path.Combine(directory, "state"));
+            await host.StartAsync(
+                requestLanAccess: false,
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            using var client = new HttpClient
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{port}")
+            };
+            using HttpResponseMessage response = await client.GetAsync(
+                $"/api/media?page=1&size=20&key={AccessKey}",
+                TestContext.Current.CancellationToken);
+            using JsonDocument payload = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(2, payload.RootElement.GetProperty("total").GetInt32());
+            Assert.Equal(1, payload.RootElement.GetProperty("videoTotal").GetInt32());
+            Assert.Equal(1, payload.RootElement.GetProperty("photoTotal").GetInt32());
+            JsonElement[] items = payload.RootElement
+                .GetProperty("data")
+                .EnumerateArray()
+                .Select(item => item.Clone())
+                .ToArray();
+            JsonElement video = Assert.Single(
+                items,
+                item => item.GetProperty("mediaType").GetString() == "video");
+            JsonElement photo = Assert.Single(
+                items,
+                item => item.GetProperty("mediaType").GetString() == "photo");
+            Assert.Equal(recordingId, video.GetProperty("id").GetInt64());
+            Assert.Equal(2, video.GetProperty("photoCount").GetInt32());
+            Assert.Equal("STANDALONE", photo.GetProperty("orderId").GetString());
+
+            using HttpResponseMessage videoResponse =
+                await client.GetAsync(
+                    $"/api/media?page=1&size=20&mediaType=video&key={AccessKey}",
+                    TestContext.Current.CancellationToken);
+            using JsonDocument videoPayload = JsonDocument.Parse(
+                await videoResponse.Content.ReadAsStringAsync(
+                    TestContext.Current.CancellationToken));
+            Assert.Equal(1, videoPayload.RootElement.GetProperty("total").GetInt32());
+            Assert.Equal(1, videoPayload.RootElement.GetProperty("videoTotal").GetInt32());
+            Assert.Equal(0, videoPayload.RootElement.GetProperty("photoTotal").GetInt32());
+            Assert.Equal(
+                "video",
+                Assert.Single(
+                    videoPayload.RootElement.GetProperty("data").EnumerateArray())
+                    .GetProperty("mediaType").GetString());
+
+            using HttpResponseMessage photoResponse =
+                await client.GetAsync(
+                    $"/api/media?page=1&size=20&mediaType=photo&key={AccessKey}",
+                    TestContext.Current.CancellationToken);
+            using JsonDocument photoPayload = JsonDocument.Parse(
+                await photoResponse.Content.ReadAsStringAsync(
+                    TestContext.Current.CancellationToken));
+            Assert.Equal(1, photoPayload.RootElement.GetProperty("total").GetInt32());
+            Assert.Equal(0, photoPayload.RootElement.GetProperty("videoTotal").GetInt32());
+            Assert.Equal(1, photoPayload.RootElement.GetProperty("photoTotal").GetInt32());
+            Assert.Equal(
+                "photo",
+                Assert.Single(
+                    photoPayload.RootElement.GetProperty("data").EnumerateArray())
+                    .GetProperty("mediaType").GetString());
         }
         finally
         {

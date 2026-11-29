@@ -580,7 +580,7 @@ public sealed class DeploymentStartupTests
             "ViewerClientWindow.xaml.cs");
         Assert.Contains("x:Name=\"ScanPhonePairingButton\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"扫描备份主机二维码\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("StaticResource FluentCameraIcon", xaml, StringComparison.Ordinal);
+        Assert.Contains("StaticResource FluentBarcodeScannerIcon", xaml, StringComparison.Ordinal);
         Assert.Contains("Owner?.DataContext is not MainViewModel", source, StringComparison.Ordinal);
         Assert.Contains("viewModel.ScanHostPairingQrAsync", source, StringComparison.Ordinal);
         Assert.DoesNotContain("VideoCaptureDevice", source, StringComparison.Ordinal);
@@ -770,7 +770,7 @@ public sealed class DeploymentStartupTests
 
         Assert.Contains("StaticResource FluentDataIcon", recordingXaml, StringComparison.Ordinal);
         Assert.Contains("StaticResource FluentHistoryIcon", recordingXaml, StringComparison.Ordinal);
-        Assert.Contains("StaticResource FluentVideoIcon", mobileBackupXaml, StringComparison.Ordinal);
+        Assert.Contains("StaticResource FluentHistoryIcon", mobileBackupXaml, StringComparison.Ordinal);
         Assert.Contains("StaticResource FluentSettingsIcon", recordingXaml, StringComparison.Ordinal);
         Assert.Contains("StaticResource FluentSettingsIcon", mobileBackupXaml, StringComparison.Ordinal);
 
@@ -1358,11 +1358,12 @@ public sealed class DeploymentStartupTests
             bindingActions.Parent!.Elements(),
             element => (string?)element.Attribute(xamlNamespace + "Name") == "HostSummaryBorder");
 
-        Assert.Contains("WindowHeadingText.Text = \"备份主机\";", source, StringComparison.Ordinal);
-        Assert.Contains(
-            "WindowDescriptionText.Text = \"选择一台电脑保存录像；暂时不设置也可以先录像\";",
-            source,
-            StringComparison.Ordinal);
+        Assert.Matches(
+            "WindowHeadingText\\.Text\\s*=\\s*AppLanguage\\.Get\\(\"备份主机\"\\);",
+            source);
+        Assert.Matches(
+            "WindowDescriptionText\\.Text\\s*=\\s*AppLanguage\\.Get\\(\"选择一台电脑保存录像；暂时不设置也可以先录像\"\\);",
+            source);
         Assert.Contains(
             "DeferBindingButton.Visibility = Visibility.Visible;",
             source,
@@ -1501,6 +1502,39 @@ public sealed class DeploymentStartupTests
             manualConnection >= 0
             && deferBinding > manualConnection
             && primaryConnection > deferBinding);
+
+        XNamespace xamlNamespace = "http://schemas.microsoft.com/winfx/2006/xaml";
+        XDocument document = XDocument.Parse(xaml);
+        XElement discoveryPanel = Assert.Single(
+            document.Descendants(),
+            element => (string?)element.Attribute(xamlNamespace + "Name") == "DiscoveryPanel");
+        XElement selectionActions = Assert.Single(
+            document.Descendants(),
+            element => (string?)element.Attribute(xamlNamespace + "Name") == "HostSelectionActionsPanel");
+        Assert.Equal("Grid", selectionActions.Name.LocalName);
+        Assert.Equal("2", (string?)selectionActions.Attribute("Grid.Row"));
+        Assert.DoesNotContain(selectionActions.Ancestors(), ancestor => ancestor == discoveryPanel);
+        Assert.Contains(
+            "Visibility=\"{Binding Visibility, ElementName=DiscoveryPanel}\"",
+            xaml,
+            StringComparison.Ordinal);
+
+        string[] actionNames =
+        [
+            "ManualConnectionButton",
+            "ScanPhonePairingButton",
+            "DeferBindingButton",
+            "BindSelectedButton"
+        ];
+        foreach (string name in actionNames)
+        {
+            Assert.Contains(
+                selectionActions.Descendants(),
+                element => (string?)element.Attribute(xamlNamespace + "Name") == name);
+            Assert.DoesNotContain(
+                discoveryPanel.Descendants(),
+                element => (string?)element.Attribute(xamlNamespace + "Name") == name);
+        }
 
         Assert.Contains(
             "ViewerDetailsPanel.Visibility = Visibility.Collapsed;",

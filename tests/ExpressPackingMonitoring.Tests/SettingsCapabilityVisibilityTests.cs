@@ -30,7 +30,13 @@ public sealed class SettingsCapabilityVisibilityTests
         {
             Assert.Contains(
                 button.Descendants(Presentation + "Path"),
-                element => ((string?)element.Attribute("Data"))?.Contains("FluentIntegrationIcon", StringComparison.Ordinal) == true);
+                element => ((string?)element.Attribute("Data"))?.Contains("FluentBoxIcon", StringComparison.Ordinal) == true);
+        }
+        if (name == "PlaybackButton")
+        {
+            XElement icon = Assert.Single(button.Descendants(Presentation + "Path"));
+            Assert.Contains("FluentHistoryIcon", (string?)icon.Attribute("Data"), StringComparison.Ordinal);
+            Assert.Equal("1.8", (string?)icon.Attribute("StrokeThickness"));
         }
     }
 

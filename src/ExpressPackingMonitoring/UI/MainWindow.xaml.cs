@@ -907,6 +907,32 @@ namespace ExpressPackingMonitoring.UI
             if (DataContext is MainViewModel viewModel) viewModel.OpenSettings();
         }
 
+        private void SummaryActionButton_PreviewMouseLeftButtonUp(
+            object sender,
+            MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            if (sender is not Button button)
+                return;
+
+            if (ReferenceEquals(button, ExtensionButton))
+            {
+                BtnExtensionMarket_Click(button, e);
+                return;
+            }
+
+            if (ReferenceEquals(button, SettingsButton))
+            {
+                BtnSettings_Click(button, e);
+                return;
+            }
+
+            ICommand? command = button.Command;
+            object? parameter = button.CommandParameter;
+            if (command?.CanExecute(parameter) == true)
+                command.Execute(parameter);
+        }
+
         private async void PhotoCaptureButton_Click(object sender, RoutedEventArgs e)
         {
             Logging.RuntimeLog.Info("Photo", "Capture button clicked");
@@ -1526,8 +1552,11 @@ namespace ExpressPackingMonitoring.UI
                 Closing -= Window_Closing;
                 (string source, string detail) = RuntimeLog.GetShutdownRequest();
                 RuntimeLog.Info("Shutdown", $"Process exit requested session={RuntimeLog.CurrentSessionId}, pid={Environment.ProcessId}, source={source}, detail={detail}");
-                try { Application.Current?.Shutdown(0); } catch { }
-                Environment.Exit(0);
+                if (!App.StartWithoutMainWindowForTests)
+                {
+                    try { Application.Current?.Shutdown(0); } catch { }
+                    Environment.Exit(0);
+                }
             }
         }
     }

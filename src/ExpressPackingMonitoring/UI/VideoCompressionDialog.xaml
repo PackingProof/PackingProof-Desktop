@@ -3,11 +3,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:ExpressPackingMonitoring.UI.Controls"
         xmlns:loc="clr-namespace:ExpressPackingMonitoring.Localization"
-        Title="{loc:Localized 导出压缩版本}"
+        Title="{loc:Localized 转码导出}"
         Width="620"
-        Height="500"
+        Height="440"
         MinWidth="540"
-        MinHeight="480"
+        MinHeight="420"
         MaxWidth="760"
         MaxHeight="760"
         WindowStyle="SingleBorderWindow"
@@ -54,73 +54,42 @@
           Margin="22"
           Background="{DynamicResource PanelBackground}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="12"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <Border Width="40"
-                    Height="40"
-                    CornerRadius="12"
-                    Background="{DynamicResource AccentBlue}">
-                <Path Data="{StaticResource FluentSaveIcon}"
-                      Width="20"
-                      Height="20"
-                      Stretch="Uniform"
-                      Fill="{StaticResource TextOnAccent}"
-                      HorizontalAlignment="Center"
-                      VerticalAlignment="Center"/>
-            </Border>
-            <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                <TextBlock x:Name="DialogTitleText"
-                           Text="{loc:Localized 导出压缩版本}"
-                           FontSize="19"
-                           FontWeight="Bold"
-                           Foreground="{DynamicResource TextPrimary}"/>
-                <TextBlock x:Name="DialogSubtitleText"
-                           Margin="0,3,0,0"
-                           Text="{loc:Localized 生成较小的新文件，不修改原录像}"
-                           FontSize="12"
-                           Foreground="{DynamicResource TextSecondary}"/>
-            </StackPanel>
-        </Grid>
-
-        <ScrollViewer Grid.Row="1"
-                      Margin="0,18,0,0"
+        <ScrollViewer x:Name="ContentScroller"
+                      Grid.Row="0"
                       VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-            <StackPanel>
+                      HorizontalScrollBarVisibility="Disabled"
+                      HorizontalContentAlignment="Stretch">
+            <StackPanel HorizontalAlignment="Stretch"
+                        MaxWidth="{Binding ViewportWidth, ElementName=ContentScroller}">
                 <Border Padding="14"
                         CornerRadius="9"
                         Background="{DynamicResource ControlBackground}"
                         BorderBrush="{DynamicResource BorderDefault}"
                         BorderThickness="1">
-                    <Grid>
+                    <Grid x:Name="SummaryInfoGrid">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.2*"/>
-                            <ColumnDefinition Width="1*"/>
-                            <ColumnDefinition Width="1*"/>
-                            <ColumnDefinition Width="1*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                        <StackPanel x:Name="OrderSummary" Grid.Column="0" Margin="0,0,20,0">
                             <TextBlock Text="{loc:Localized 单号}" Style="{StaticResource SummaryLabelStyle}"/>
                             <TextBlock x:Name="OrderText" Style="{StaticResource SummaryValueStyle}"/>
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Margin="0,0,12,0">
+                        <StackPanel x:Name="OriginalSizeSummary" Grid.Column="1" Margin="0,0,18,0">
                             <TextBlock Text="{loc:Localized 原始大小}" Style="{StaticResource SummaryLabelStyle}"/>
                             <TextBlock x:Name="OriginalSizeText" Style="{StaticResource SummaryValueStyle}"/>
                         </StackPanel>
-                        <StackPanel Grid.Column="2" Margin="0,0,12,0">
+                        <StackPanel x:Name="DurationSummary" Grid.Column="2" Margin="0,0,18,0">
                             <TextBlock Text="{loc:Localized 录制时长}" Style="{StaticResource SummaryLabelStyle}"/>
                             <TextBlock x:Name="DurationText" Style="{StaticResource SummaryValueStyle}"/>
                         </StackPanel>
-                        <StackPanel Grid.Column="3">
+                        <StackPanel x:Name="SourceCodecSummary" Grid.Column="3">
                             <TextBlock Text="{loc:Localized 当前编码}" Style="{StaticResource SummaryLabelStyle}"/>
                             <TextBlock x:Name="SourceCodecText" Style="{StaticResource SummaryValueStyle}"/>
                         </StackPanel>
@@ -138,13 +107,15 @@
                             <ColumnDefinition Width="130"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="{loc:Localized 编码方式}"
+                        <TextBlock x:Name="CodecModeLabel"
+                                   Text="{loc:Localized 编码方式}"
                                    VerticalAlignment="Center"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextPrimary}"/>
                         <ComboBox x:Name="CodecModeBox"
                                   Grid.Column="1"
                                   Height="36"
+                                  AutomationProperties.LabeledBy="{Binding ElementName=CodecModeLabel}"
                                   SelectedValuePath="Value"
                                   DisplayMemberPath="DisplayName"
                                   Cursor="Hand"
@@ -152,7 +123,7 @@
                         </ComboBox>
                     </Grid>
 
-                    <Grid Grid.Row="1" Margin="0,14,0,0">
+                    <Grid x:Name="TargetSizeRow" Grid.Row="1" Margin="0,14,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="130"/>
                             <ColumnDefinition Width="*"/>
@@ -276,7 +247,7 @@
             </StackPanel>
         </ScrollViewer>
 
-        <Grid Grid.Row="2" Margin="0,18,0,0">
+        <Grid Grid.Row="1" Margin="0,18,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>

@@ -14,6 +14,9 @@ internal sealed class NoCameraWorkstationHost : IDisposable
     private readonly string _stateDirectory;
     private readonly Action<int> _repairLanAccess;
     private VideoDatabase? _database;
+    private PhotoStore? _photoStore;
+    private PhotoCaptureService? _photoService;
+    private TransferFileStore? _transferFileStore;
     private WebServer? _server;
     private ExtensionAuthorizationStore? _extensionAuthorizationStore;
     private ExtensionRuntime? _extensionRuntime;
@@ -66,6 +69,10 @@ internal sealed class NoCameraWorkstationHost : IDisposable
     public string ErrorMessage { get; private set; } = "";
     public VideoDatabase Database =>
         _database ?? throw new InvalidOperationException("录像数据库尚未打开");
+    internal PhotoStore PhotoStore =>
+        _photoStore ?? throw new InvalidOperationException("照片数据库尚未打开");
+    internal PhotoCaptureService PhotoService =>
+        _photoService ?? throw new InvalidOperationException("照片服务尚未启动");
 
     internal TransferManagementSnapshotService? CreateTransferManagementSnapshotService()
     {
@@ -194,9 +201,16 @@ internal sealed class NoCameraWorkstationHost : IDisposable
             DisposeArchiveService();
             StoragePath = StorageLocationResolver.Resolve(_config, allowDefaultFallback: false);
             _database ??= new VideoDatabase(_databasePath);
+            _photoStore ??= new PhotoStore(_databasePath);
+            _photoService ??= new PhotoCaptureService(
+                _photoStore,
+                () => StoragePath,
+                ResolvePhotoArchiveRoot);
+            _transferFileStore ??= new TransferFileStore(_databasePath);
             RecordingDeleteStaging.RecoverOrphans(
                 _database,
-                StorageUsageCalculator.GetManagedLocalRoots(_config));
+                StorageUsageCalculator.GetManagedLocalRoots(_config),
+                _photoStore);
             // 扩展运行时和 Web 服务必须共用同一个节点 ID：配置缺失时用同一个兜底值，结果才能对上号。
             _extensionNodeId = WebServer.ResolveNodeId(_config.NodeId, _config.MobileBackupComputerId);
             _extensionAuthorizationStore ??= new ExtensionAuthorizationStore(_stateDirectory);
@@ -284,6 +298,7 @@ internal sealed class NoCameraWorkstationHost : IDisposable
             RuntimeLog.Info(
                 "NoCamera",
                 $"LAN service started port={_config.WebServerPort}, access={(IsLanAvailable ? "lan" : "loopback")}");
+            _photoService.QueuePendingArchiveScan();
         }
         catch (Exception ex)
         {
@@ -352,7 +367,11 @@ internal sealed class NoCameraWorkstationHost : IDisposable
                     allowDefaultFallback: false);
                 return plan.RequiresNetworkArchive ? plan.ArchiveTarget : null;
             },
-            mobileBackupArchivePendingCallback: () => _archiveService?.Wake(),
+            mobileBackupArchivePendingCallback: () =>
+            {
+                _archiveService?.Wake();
+                _photoService?.QueuePendingArchiveScan();
+            },
             nodeId: _extensionNodeId,
             nodeName: _config.NodeName,
             deploymentPreset: DeploymentPresets.MobileBackupHost,
@@ -360,6 +379,10 @@ internal sealed class NoCameraWorkstationHost : IDisposable
             effectiveCapabilities: ProductCapabilityRuntime.ForPreset(
                 DeploymentPresets.MobileBackupHost,
                 RuntimeCapabilityEnvironment.FromConfig(_config)),
+            photoStore: _photoStore,
+            photoArchiveRetryAsync: photoId => _photoService?.RetryArchiveAsync(photoId)
+                ?? Task.FromException(new InvalidOperationException("照片服务尚未启动")),
+            transferFileStore: _transferFileStore,
             backupDeviceEnrollmentApprover: request =>
                 BackupDeviceEnrollmentRequested?.Invoke(request)
                 ?? BackupDeviceEnrollmentApprovalDecision.Unavailable)
@@ -397,6 +420,21 @@ internal sealed class NoCameraWorkstationHost : IDisposable
             try { MobileBackupActivityChanged?.Invoke(hasActive); } catch { }
         };
         return server;
+    }
+
+    private string? ResolvePhotoArchiveRoot()
+    {
+        try
+        {
+            RecordingStoragePlan plan = StorageLocationResolver.ResolveRecordingPlan(
+                _config,
+                allowDefaultFallback: false);
+            return plan.RequiresNetworkArchive ? plan.ArchiveTarget : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void StopServer()

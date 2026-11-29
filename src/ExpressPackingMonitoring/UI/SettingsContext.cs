@@ -55,9 +55,10 @@ public sealed class SettingsCapabilities
             || CanConnectHost;
         CanOperateCamera = effective.Features.Inputs.Camera;
         CanOperateVideo = effective.Features.VideoRecording;
+        CanUsePhotoLibrary = effective.Features.MediaLibrary;
         CanOperatePhoto =
-            effective.Features.PhotoCapture
-            && effective.Features.MediaLibrary;
+            CanUsePhotoLibrary
+            && effective.Features.PhotoCapture;
         CanOperateScanner = effective.Features.Inputs.Scanner;
         CanOperateCameraBarcode = effective.Features.Inputs.CameraBarcode;
         CanOperateVisionObb = effective.Features.Inputs.VisionObb;
@@ -89,6 +90,7 @@ public sealed class SettingsCapabilities
     public bool CanUseTransferManagement { get; }
     public bool CanOperateCamera { get; }
     public bool CanOperateVideo { get; }
+    public bool CanUsePhotoLibrary { get; }
     public bool CanOperatePhoto { get; }
     public bool CanOperateScanner { get; }
     public bool CanOperateCameraBarcode { get; }

@@ -123,7 +123,8 @@ internal sealed class WebFeatureGate
             return "clip";
         if (path.StartsWith("/api/photos", StringComparison.OrdinalIgnoreCase))
             return "photos";
-        if (path.StartsWith("/api/videos", StringComparison.OrdinalIgnoreCase)
+        if (path.Equals("/api/media", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/api/videos", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/api/video-sources", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/api/storage", StringComparison.OrdinalIgnoreCase)
             || path.StartsWith("/api/recording-devices", StringComparison.OrdinalIgnoreCase)
@@ -183,7 +184,7 @@ internal sealed class WebFeatureGate
     private static string CapabilityForGroup(string group) => group switch
     {
         "media-library" => "remoteMediaAccess",
-        "photos" => "photoCapture",
+        "photos" => "remoteMediaAccess",
         "clip" => "clip",
         "orders-v0" => "orderReceiver",
         "extensions-v1" or "extensions-v1-orders" => "extensionApi",

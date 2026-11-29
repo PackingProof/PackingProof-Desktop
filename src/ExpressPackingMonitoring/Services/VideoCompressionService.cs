@@ -78,7 +78,7 @@ internal sealed class VideoCompressionException : Exception
 
 internal static class VideoCompressionPolicy
 {
-    internal const int MinimumTargetSizeMb = 1;
+    internal const double MinimumTargetSizeMb = 0.001;
     internal const int MaximumTargetSizeMb = 4096;
     internal const long Mebibyte = 1024L * 1024L;
     private const int MaximumOrderTokenLength = 48;
@@ -110,7 +110,7 @@ internal static class VideoCompressionPolicy
         VideoCompressionCodecMode codecMode)
     {
         if (sourceBytes <= 0)
-            return MinimumTargetSizeMb * Mebibyte;
+            return 0;
 
         double ratio = codecMode switch
         {
@@ -119,10 +119,11 @@ internal static class VideoCompressionPolicy
             VideoCompressionCodecMode.H264 => 0.60d,
             _ => throw new ArgumentOutOfRangeException(nameof(codecMode))
         };
+        long roundingUnit = sourceBytes < 10L * Mebibyte ? 1024L : Mebibyte;
         long rounded = (long)Math.Round(
-            sourceBytes * ratio / Mebibyte,
-            MidpointRounding.AwayFromZero) * Mebibyte;
-        rounded = Math.Max(MinimumTargetSizeMb * Mebibyte, rounded);
+            sourceBytes * ratio / roundingUnit,
+            MidpointRounding.AwayFromZero) * roundingUnit;
+        rounded = Math.Max(roundingUnit, rounded);
         rounded = Math.Min(MaximumTargetSizeMb * Mebibyte, rounded);
         return rounded;
     }
@@ -159,7 +160,7 @@ internal static class VideoCompressionPolicy
         double durationSeconds,
         out VideoCompressionFailureKind failure)
     {
-        if (sourceBytes <= MinimumTargetSizeMb * Mebibyte)
+        if (sourceBytes <= 0)
         {
             failure = VideoCompressionFailureKind.SourceTooSmall;
             return false;

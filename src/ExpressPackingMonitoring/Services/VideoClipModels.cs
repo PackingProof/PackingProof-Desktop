@@ -85,6 +85,7 @@ namespace ExpressPackingMonitoring.Services
             DateTime createdAt,
             ClipOutputOptions options)
         {
+            sourceName = NormalizeModeToken(sourceName);
             string codecSuffix = options.Mode == ClipOutputMode.Compressed
                 ? $"_{options.CodecMode switch
                 {
@@ -98,6 +99,22 @@ namespace ExpressPackingMonitoring.Services
                 taskToken = taskToken[..8];
             return SanitizeFileName(
                 $"{sourceName}_clip_{createdAt:yyyyMMdd_HHmmss}_{taskToken}{codecSuffix}.mp4");
+        }
+
+        private static string NormalizeModeToken(string sourceName)
+        {
+            string[] parts = (sourceName ?? "").Split('_');
+            for (int index = 0; index < parts.Length; index++)
+            {
+                parts[index] = parts[index].ToLowerInvariant() switch
+                {
+                    "退货" or "return" or "returning" => "Return",
+                    "发货" or "shipping" or "ship" => "Ship",
+                    _ => parts[index]
+                };
+            }
+
+            return string.Join('_', parts);
         }
     }
 

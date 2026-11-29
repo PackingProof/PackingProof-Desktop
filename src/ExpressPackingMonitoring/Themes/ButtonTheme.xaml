@@ -78,6 +78,59 @@
         </Style.Triggers>
     </Style>
 
+    <Style x:Key="SummaryBarBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource PanelBackground}"/>
+        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="Padding" Value="20,12"/>
+    </Style>
+
+    <!-- 主录像窗口和备份主机底部统计条共用的操作按钮，不在各窗口重复定义尺寸和字体。 -->
+    <Style x:Key="SummaryActionButtonStyle" TargetType="Button" BasedOn="{StaticResource BaseButtonStyle}">
+        <Setter Property="MinWidth" Value="110"/>
+        <Setter Property="Height" Value="42"/>
+        <Setter Property="Padding" Value="12,0"/>
+        <Setter Property="FontSize" Value="16"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Background" Value="{DynamicResource ControlBackgroundHover}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}"/>
+        <Setter Property="BorderThickness" Value="2"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource ActionHoverBackground}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ActionHoverBorder}"/>
+                <Setter Property="Foreground" Value="{DynamicResource ActionHoverForeground}"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="SummaryActionIconStyle" TargetType="Path">
+        <Setter Property="Fill" Value="{DynamicResource AccentBlue}"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+                <Setter Property="Fill" Value="{DynamicResource ActionHoverForeground}"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="SummaryActionStrokeIconStyle" TargetType="Path">
+        <Setter Property="Stroke" Value="{DynamicResource AccentBlue}"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+                <Setter Property="Stroke" Value="{DynamicResource ActionHoverForeground}"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="SummaryActionTextStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource ActionHoverForeground}"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
     <!--
         盖在视频画面上的按钮：底色必须不透明。
         透明底时浅色主题的深色文字落在深色画面上会几乎看不见，

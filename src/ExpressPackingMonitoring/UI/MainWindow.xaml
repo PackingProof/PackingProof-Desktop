@@ -1231,7 +1231,7 @@
                     </Grid>
                 </Border>
 
-                <Border x:Name="StatsBarBorder" Grid.Row="2" Background="{DynamicResource PanelBackground}" CornerRadius="10" Padding="20,12" Margin="0,20,0,0">
+                <Border x:Name="StatsBarBorder" Grid.Row="2" Style="{StaticResource SummaryBarBorderStyle}" Margin="0,20,0,0">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -1267,14 +1267,14 @@
                         </Button>
 
                         <StackPanel x:Name="ActionButtonsPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="ExtensionButton" Style="{StaticResource ModernBtn}" Click="BtnExtensionMarket_Click" Background="{DynamicResource ControlBackgroundHover}" BorderBrush="{DynamicResource BorderStrong}" BorderThickness="2" Width="110" Height="42" Margin="0,0,8,0" ToolTip="{loc:Localized 扩展市场}"
+                            <Button x:Name="ExtensionButton" MinWidth="128" Style="{StaticResource SummaryActionButtonStyle}" Click="BtnExtensionMarket_Click" PreviewMouseLeftButtonUp="SummaryActionButton_PreviewMouseLeftButtonUp" Margin="0,0,8,0" ToolTip="{loc:Localized 扩展市场}"
                                     Visibility="{Binding Capabilities.CanUseExtensionMarket, Converter={StaticResource BoolToVisibility}}">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path x:Name="ExtensionButtonIcon" Data="{StaticResource FluentBoxIcon}" Width="18" Height="18" Stretch="Uniform" Fill="{DynamicResource AccentBlue}" Margin="0,0,7,0"/>
-                                    <TextBlock x:Name="ExtensionButtonText" Text="{loc:Localized 扩展}" Foreground="{DynamicResource TextPrimary}"/>
+                                    <Path x:Name="ExtensionButtonIcon" Data="{StaticResource FluentBoxIcon}" Width="18" Height="18" Stretch="Uniform" Style="{StaticResource SummaryActionIconStyle}" Margin="0,0,7,0"/>
+                                    <TextBlock x:Name="ExtensionButtonText" Text="{loc:Localized 扩展}" Style="{StaticResource SummaryActionTextStyle}"/>
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="PlaybackButton" Style="{StaticResource ModernBtn}" Command="{Binding OpenPlaybackCommand}" Background="{DynamicResource ControlBackgroundHover}" BorderBrush="{DynamicResource BorderStrong}" BorderThickness="2" Width="110" Height="42" Margin="0,0,8,0" ToolTip="回放"
+                            <Button x:Name="PlaybackButton" Style="{StaticResource SummaryActionButtonStyle}" Command="{Binding OpenPlaybackCommand}" PreviewMouseLeftButtonUp="SummaryActionButton_PreviewMouseLeftButtonUp" Margin="0,0,8,0" ToolTip="回放"
                                     Visibility="{Binding Capabilities.CanUseMediaLibrary, Converter={StaticResource BoolToVisibility}}">
                                 <StackPanel Orientation="Horizontal">
                                     <Path x:Name="PlaybackButtonIcon"
@@ -1283,19 +1283,19 @@
                                           Height="18"
                                           Stretch="Uniform"
                                           Fill="{x:Null}"
-                                          Stroke="{DynamicResource AccentBlue}"
+                                          Style="{StaticResource SummaryActionStrokeIconStyle}"
                                           StrokeThickness="1.8"
                                           StrokeStartLineCap="Round"
                                           StrokeEndLineCap="Round"
                                           StrokeLineJoin="Round"
                                           Margin="0,0,7,0"/>
-                                    <TextBlock x:Name="PlaybackButtonText" Text="回放" Foreground="{DynamicResource TextPrimary}"/>
+                                    <TextBlock x:Name="PlaybackButtonText" Text="回放" Style="{StaticResource SummaryActionTextStyle}"/>
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="SettingsButton" Style="{StaticResource ModernBtn}" Click="BtnSettings_Click" Background="{DynamicResource ControlBackgroundHover}" BorderBrush="{DynamicResource BorderStrong}" BorderThickness="2" Width="110" Height="42" ToolTip="设置">
+                            <Button x:Name="SettingsButton" Style="{StaticResource SummaryActionButtonStyle}" Click="BtnSettings_Click" PreviewMouseLeftButtonUp="SummaryActionButton_PreviewMouseLeftButtonUp" ToolTip="设置">
                                 <StackPanel Orientation="Horizontal">
-                                    <Path x:Name="SettingsButtonIcon" Data="{StaticResource FluentSettingsIcon}" Width="18" Height="18" Stretch="Uniform" Fill="{DynamicResource TextSecondary}" Margin="0,0,7,0"/>
-                                    <TextBlock x:Name="SettingsButtonText" Text="设置" Foreground="{DynamicResource TextPrimary}"/>
+                                    <Path x:Name="SettingsButtonIcon" Data="{StaticResource FluentSettingsIcon}" Width="18" Height="18" Stretch="Uniform" Style="{StaticResource SummaryActionIconStyle}" Margin="0,0,7,0"/>
+                                    <TextBlock x:Name="SettingsButtonText" Text="设置" Style="{StaticResource SummaryActionTextStyle}"/>
                                 </StackPanel>
                             </Button>
                         </StackPanel>

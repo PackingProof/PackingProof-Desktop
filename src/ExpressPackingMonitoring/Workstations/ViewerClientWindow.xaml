@@ -466,99 +466,99 @@
                         </ListBox.Style>
                     </ListBox>
 
-                    <Grid Margin="0,14,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal">
-                            <Button x:Name="ManualConnectionButton"
-                                    Height="40"
-                                    Style="{StaticResource ViewerActionButtonStyle}"
-                                    ToolTip="手动输入主机地址或完整连接链接"
-                                    AutomationProperties.Name="手动连接主机"
-                                    Click="OpenManualConnection_Click">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource FluentLinkIcon}"
-                                          Width="15"
-                                          Height="15"
-                                          Stretch="Uniform"
-                                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                    <TextBlock Text="手动连接"
-                                               Margin="6,0,0,0"
-                                               VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="ScanPhonePairingButton"
-                                    Height="40"
-                                    Margin="10,0,0,0"
-                                    Style="{StaticResource ViewerActionButtonStyle}"
-                                    ToolTip="使用本机录像摄像头扫描备份主机连接二维码"
-                                    AutomationProperties.Name="扫描备份主机二维码"
-                                    Visibility="Collapsed"
-                                    Click="ScanPhonePairing_Click">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Data="{StaticResource FluentCameraIcon}"
-                                          Width="16"
-                                          Height="16"
-                                          Stretch="Uniform"
-                                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                    <TextBlock Text="摄像头扫码"
-                                               Margin="6,0,0,0"
-                                               VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-
-                        <Button x:Name="DeferBindingButton"
-                                Grid.Column="2"
-                                Height="40"
-                                Padding="12,0"
-                                Margin="0,0,10,0"
-                                Style="{StaticResource SecondaryButtonStyle}"
-                                ToolTip="暂不设置，返回已经运行的电脑录像主界面"
-                                AutomationProperties.Name="稍后设置备份主机"
-                                Visibility="Collapsed"
-                                Click="DeferBinding_Click">
-                            <StackPanel Orientation="Horizontal">
-                                <Path Data="{StaticResource FluentClockIcon}"
-                                      Width="16"
-                                      Height="16"
-                                      Stretch="Uniform"
-                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                <TextBlock Text="稍后设置"
-                                           Margin="6,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
-
-                        <Button x:Name="BindSelectedButton"
-                                Grid.Column="3"
-                                Height="40"
-                                MinWidth="132"
-                                Padding="16,0"
-                                IsEnabled="False"
-                                Style="{DynamicResource PrimaryButtonStyle}"
-                                ToolTip="连接列表中选中的备份主机"
-                                AutomationProperties.Name="连接选中的备份主机"
-                                Click="BindSelected_Click">
-                            <StackPanel Orientation="Horizontal">
-                                <Path Data="{StaticResource FluentWifiIcon}"
-                                      Width="16"
-                                      Height="16"
-                                      Stretch="Uniform"
-                                      Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                <TextBlock x:Name="BindSelectedButtonText"
-                                           Text="连接备份主机"
-                                           Margin="6,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
-                    </Grid>
                 </StackPanel>
             </Border>
+
+            <Grid x:Name="HostSelectionActionsPanel"
+                  Grid.Row="2"
+                  Margin="0,16,0,0"
+                  Visibility="{Binding Visibility, ElementName=DiscoveryPanel}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <WrapPanel VerticalAlignment="Center">
+                    <Button x:Name="ManualConnectionButton"
+                            Style="{StaticResource ViewerActionButtonStyle}"
+                            ToolTip="手动输入主机地址或完整连接链接"
+                            AutomationProperties.Name="手动连接主机"
+                            Click="OpenManualConnection_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource FluentLinkIcon}"
+                                  Width="15"
+                                  Height="15"
+                                  Stretch="Uniform"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            <TextBlock Text="手动连接"
+                                       Margin="6,0,0,0"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="ScanPhonePairingButton"
+                            Margin="10,0,0,0"
+                            Style="{StaticResource ViewerActionButtonStyle}"
+                            ToolTip="使用本机录像摄像头扫描备份主机连接二维码"
+                            AutomationProperties.Name="扫描备份主机二维码"
+                            Visibility="Collapsed"
+                            Click="ScanPhonePairing_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource FluentBarcodeScannerIcon}"
+                                  Width="16"
+                                  Height="16"
+                                  Stretch="Uniform"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            <TextBlock Text="摄像头扫码"
+                                       Margin="6,0,0,0"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </WrapPanel>
+
+                <WrapPanel Grid.Column="2"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center">
+                    <Button x:Name="DeferBindingButton"
+                            Margin="0,0,10,0"
+                            Style="{StaticResource ViewerActionButtonStyle}"
+                            ToolTip="暂不设置，返回已经运行的电脑录像主界面"
+                            AutomationProperties.Name="稍后设置备份主机"
+                            Visibility="Collapsed"
+                            Click="DeferBinding_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource FluentClockIcon}"
+                                  Width="16"
+                                  Height="16"
+                                  Stretch="Uniform"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            <TextBlock Text="稍后设置"
+                                       Margin="6,0,0,0"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="BindSelectedButton"
+                            Height="38"
+                            MinWidth="132"
+                            Padding="14,0"
+                            IsEnabled="False"
+                            Style="{DynamicResource PrimaryButtonStyle}"
+                            ToolTip="连接列表中选中的备份主机"
+                            AutomationProperties.Name="连接选中的备份主机"
+                            Click="BindSelected_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource FluentWifiIcon}"
+                                  Width="16"
+                                  Height="16"
+                                  Stretch="Uniform"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            <TextBlock x:Name="BindSelectedButtonText"
+                                       Text="连接备份主机"
+                                       Margin="6,0,0,0"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </WrapPanel>
+            </Grid>
 
             <WrapPanel x:Name="BindingBoundActionsPanel"
                        Grid.Row="2"

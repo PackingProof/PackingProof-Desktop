@@ -84,6 +84,11 @@ public sealed class WindowConstructionTests
                     60,
                     120L * VideoCompressionPolicy.Mebibyte),
                 validatedEncoders: ["av1_nvenc"]);
+            dialog.WindowStartupLocation = WindowStartupLocation.Manual;
+            dialog.Left = -20000;
+            dialog.Top = -20000;
+            dialog.ShowActivated = false;
+            dialog.Show();
             dialog.Measure(new Size(620, 500));
             dialog.Arrange(new Rect(0, 0, 620, 500));
             dialog.UpdateLayout();
@@ -94,10 +99,96 @@ public sealed class WindowConstructionTests
                 dialog.FindName("CodecModeBox"));
             Assert.Equal("h264", codecBox.SelectedValue);
             Assert.Equal(3, codecBox.Items.Count);
+            Assert.Same(
+                dialog.FindName("CodecModeLabel"),
+                System.Windows.Automation.AutomationProperties.GetLabeledBy(codecBox));
             var targetSlider = Assert.IsType<Slider>(
                 dialog.FindName("TargetSizeSlider"));
+            var targetRow = Assert.IsType<Grid>(
+                dialog.FindName("TargetSizeRow"));
             var preset50 = Assert.IsType<Button>(
                 dialog.FindName("TargetPreset50Button"));
+            var preset70 = Assert.IsType<Button>(
+                dialog.FindName("TargetPreset70Button"));
+            var summaryGrid = Assert.IsType<Grid>(
+                dialog.FindName("SummaryInfoGrid"));
+            var orderSummary = Assert.IsType<StackPanel>(
+                dialog.FindName("OrderSummary"));
+            var originalSizeSummary = Assert.IsType<StackPanel>(
+                dialog.FindName("OriginalSizeSummary"));
+            var durationSummary = Assert.IsType<StackPanel>(
+                dialog.FindName("DurationSummary"));
+            var sourceCodecSummary = Assert.IsType<StackPanel>(
+                dialog.FindName("SourceCodecSummary"));
+
+            Assert.Equal(620, dialog.Width);
+            Point sliderEnd = targetSlider.TranslatePoint(
+                new Point(targetSlider.ActualWidth, 0),
+                targetRow);
+            Point presetStart = preset50.TranslatePoint(
+                new Point(0, targetSlider.ActualHeight / 2),
+                targetRow);
+            Assert.True(
+                presetStart.X >= sliderEnd.X + 8,
+                $"预设按钮应位于滑条右侧：slider end={sliderEnd.X:F1}, preset start={presetStart.X:F1}");
+            Point presetEnd = preset70.TranslatePoint(
+                new Point(preset70.ActualWidth, 0),
+                targetRow);
+            Assert.True(
+                presetEnd.X <= targetRow.ActualWidth + 0.5,
+                $"预设按钮超出目标大小行：preset end={presetEnd.X:F1}, row width={targetRow.ActualWidth:F1}");
+
+            double SummaryGap(StackPanel left, StackPanel right)
+            {
+                Point leftStart = left.TranslatePoint(new Point(0, 0), summaryGrid);
+                Point rightStart = right.TranslatePoint(new Point(0, 0), summaryGrid);
+                return rightStart.X - leftStart.X - left.ActualWidth;
+            }
+
+            Assert.True(SummaryGap(orderSummary, originalSizeSummary) >= 8);
+            Assert.True(SummaryGap(originalSizeSummary, durationSummary) >= 8);
+            Assert.True(SummaryGap(durationSummary, sourceCodecSummary) >= 8);
+            Assert.True(orderSummary.ActualWidth > originalSizeSummary.ActualWidth);
+            Assert.True(orderSummary.ActualWidth > durationSummary.ActualWidth);
+            Assert.True(orderSummary.ActualWidth > sourceCodecSummary.ActualWidth);
+            Point codecEnd = sourceCodecSummary.TranslatePoint(
+                new Point(sourceCodecSummary.ActualWidth, 0),
+                summaryGrid);
+            Assert.True(
+                codecEnd.X <= summaryGrid.ActualWidth + 0.5,
+                $"编码摘要超出信息栏：codec end={codecEnd.X:F1}, grid width={summaryGrid.ActualWidth:F1}");
+
+            foreach (double width in new[] { 540d, 760d })
+            {
+                dialog.Width = width;
+                dialog.UpdateLayout();
+                Assert.Equal(width, dialog.ActualWidth, precision: 1);
+
+                Point resizedSliderEnd = targetSlider.TranslatePoint(
+                    new Point(targetSlider.ActualWidth, 0),
+                    targetRow);
+                Point resizedPresetStart = preset50.TranslatePoint(
+                    new Point(0, targetSlider.ActualHeight / 2),
+                    targetRow);
+                Assert.True(
+                    resizedPresetStart.X >= resizedSliderEnd.X + 8,
+                    $"宽度 {width:F0} 时预设按钮未位于滑条右侧");
+
+                Point resizedPresetEnd = preset70.TranslatePoint(
+                    new Point(preset70.ActualWidth, 0),
+                    targetRow);
+                Assert.True(
+                    resizedPresetEnd.X <= targetRow.ActualWidth + 0.5,
+                    $"宽度 {width:F0} 时预设按钮越界：{resizedPresetEnd.X:F1}/{targetRow.ActualWidth:F1}");
+
+                Point resizedCodecEnd = sourceCodecSummary.TranslatePoint(
+                    new Point(sourceCodecSummary.ActualWidth, 0),
+                    summaryGrid);
+                Assert.True(
+                    resizedCodecEnd.X <= summaryGrid.ActualWidth + 0.5,
+                    $"宽度 {width:F0} 时摘要越界：{resizedCodecEnd.X:F1}/{summaryGrid.ActualWidth:F1}");
+            }
+
             targetSlider.Value = 60;
             Assert.Equal(60, targetSlider.Value, precision: 3);
             Assert.Same(
@@ -162,6 +253,45 @@ public sealed class WindowConstructionTests
                 Assert.Equal(testCase.ExpectedItemCount, codecBox.Items.Count);
                 dialog.Close();
             }
+        });
+    }
+
+    [Fact]
+    public void VideoCompressionDialog_SmallSourceKeepsTargetControls()
+    {
+        RunOnStaThread(() =>
+        {
+            var dialog = new VideoCompressionDialog(
+                new VideoCompressionSource(
+                    "SMALL-001",
+                    "small.mp4",
+                    Path.Combine(Path.GetTempPath(), "small.mp4"),
+                    "h264",
+                    7,
+                    VideoCompressionPolicy.Mebibyte / 2));
+            dialog.Measure(new Size(620, 500));
+            dialog.Arrange(new Rect(0, 0, 620, 500));
+            dialog.UpdateLayout();
+
+            var targetSizeRow = Assert.IsType<Grid>(
+                dialog.FindName("TargetSizeRow"));
+            var slider = Assert.IsType<Slider>(
+                dialog.FindName("TargetSizeSlider"));
+            var codec = Assert.IsType<ComboBox>(
+                dialog.FindName("CodecModeBox"));
+            var preset70 = Assert.IsType<Button>(
+                dialog.FindName("TargetPreset70Button"));
+            var start = Assert.IsType<Button>(
+                dialog.FindName("StartButton"));
+
+            Assert.Equal(Visibility.Visible, targetSizeRow.Visibility);
+            Assert.Equal(Visibility.Visible, preset70.Visibility);
+            Assert.True(slider.Minimum > 0);
+            Assert.True(slider.Maximum <= 0.5);
+            Assert.True(slider.Value < slider.Maximum);
+            Assert.True(codec.IsEnabled);
+            Assert.True(start.IsEnabled);
+            dialog.Close();
         });
     }
 
@@ -926,6 +1056,7 @@ public sealed class WindowConstructionTests
     {
         WpfTestHost.Run(() =>
         {
+            LoadAppResources();
             action();
         }, TimeSpan.FromSeconds(120), "STA 线程执行超时");
     }

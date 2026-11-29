@@ -201,6 +201,81 @@ public sealed class HostDiscoveryTests
     }
 
     [Fact]
+    public void LegacyUdpAnnouncementWithHttpPortStillUsesHttpNodeInfo()
+    {
+        string nodeId = Guid.NewGuid().ToString("D");
+        var legacyAnnounce = new UdpDiscoveryClient.Announce(
+            NodeId: nodeId,
+            HttpPort: 5280,
+            SourceIp: "192.168.1.20",
+            CapabilitySchemaVersion: 0,
+            WebHostEnabled: false,
+            RouteGroups: []);
+        var disabledAnnounce = new UdpDiscoveryClient.Announce(
+            NodeId: nodeId,
+            HttpPort: 0,
+            SourceIp: "192.168.1.20",
+            CapabilitySchemaVersion: ProductCapabilitySchemaVersion.Current,
+            WebHostEnabled: false,
+            RouteGroups: []);
+
+        Assert.True(WorkstationNetwork.ShouldProbeAnnounceForNodeInfo(legacyAnnounce));
+        Assert.False(WorkstationNetwork.ShouldProbeAnnounceForNodeInfo(disabledAnnounce));
+    }
+
+    [Fact]
+    public void HostReporterReplacesDiscoveryOnlyNodeWithFullHost()
+    {
+        string nodeId = Guid.NewGuid().ToString("D");
+        var reportedHosts = new List<PackingProofNodeInfo>();
+        var reporter = new WorkstationNetwork.HostReporter(
+            new InlineProgress<PackingProofNodeInfo>(reportedHosts.Add));
+        PackingProofNodeInfo discoveryOnly = DiscoveryOnlyNode(
+            nodeId,
+            "192.168.1.20");
+        PackingProofNodeInfo fullHost = ValidNode(
+            nodeId,
+            "192.168.1.20:5280");
+        fullHost.Preset = DeploymentPresets.MobileBackupHost;
+        fullHost.Capabilities.Add(PackingProofCapabilities.MobileBackup);
+
+        reporter.Report(discoveryOnly);
+        reporter.Report(fullHost);
+
+        PackingProofNodeInfo result = Assert.Single(reporter.ToList());
+        Assert.True(result.IsValidHost);
+        Assert.False(result.IsDiscoveryOnly);
+        Assert.Contains(PackingProofCapabilities.MobileBackup, result.Capabilities);
+        Assert.Collection(
+            reportedHosts,
+            host => Assert.True(host.IsDiscoveryOnly),
+            host =>
+            {
+                Assert.True(host.IsValidHost);
+                Assert.Contains(PackingProofCapabilities.MobileBackup, host.Capabilities);
+            });
+    }
+
+    [Fact]
+    public void HostReporterKeepsFullHostWhenDiscoveryAnnouncementArrivesLater()
+    {
+        string nodeId = Guid.NewGuid().ToString("D");
+        var reporter = new WorkstationNetwork.HostReporter(progress: null);
+        PackingProofNodeInfo fullHost = ValidNode(
+            nodeId,
+            "192.168.1.20:5280");
+        fullHost.Preset = DeploymentPresets.MobileBackupHost;
+        fullHost.Capabilities.Add(PackingProofCapabilities.MobileBackup);
+
+        reporter.Report(fullHost);
+        reporter.Report(DiscoveryOnlyNode(nodeId, "192.168.1.20"));
+
+        PackingProofNodeInfo result = Assert.Single(reporter.ToList());
+        Assert.True(result.IsValidHost);
+        Assert.Contains(PackingProofCapabilities.MobileBackup, result.Capabilities);
+    }
+
+    [Fact]
     public async Task NodeIdResolutionUsesVerifiedSavedAddressWithoutDiscovery()
     {
         string nodeId = Guid.NewGuid().ToString("D");
@@ -414,6 +489,24 @@ public sealed class HostDiscoveryTests
     {
         await Task.Delay(5, token);
         return null;
+    }
+
+    private static PackingProofNodeInfo DiscoveryOnlyNode(
+        string nodeId,
+        string address) =>
+        new()
+        {
+            Protocol = PackingProofNodeInfo.ExpectedProtocol,
+            ProtocolVersion = PackingProofNodeInfo.SupportedProtocolVersion,
+            NodeId = nodeId,
+            HttpPort = 0,
+            WebHostEnabled = false,
+            Address = address
+        };
+
+    private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
     }
 
     private static PackingProofNodeInfo ValidNode(string nodeId, string address) =>

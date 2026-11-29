@@ -22,11 +22,6 @@
             <Setter Property="Height" Value="42"/>
             <Setter Property="Padding" Value="12,0"/>
         </Style>
-        <Style x:Key="SummaryButtonStyle" TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
-            <Setter Property="MinWidth" Value="104"/>
-            <Setter Property="Height" Value="42"/>
-            <Setter Property="Padding" Value="12,0"/>
-        </Style>
     </Window.Resources>
 
     <Grid>
@@ -197,7 +192,7 @@
                 </Grid>
             </Border>
 
-            <Border Grid.Row="4" Style="{StaticResource CardStyle}">
+            <Border Grid.Row="4" Style="{StaticResource SummaryBarBorderStyle}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -260,36 +255,47 @@
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="ExtensionButton"
-                                Style="{StaticResource SummaryButtonStyle}"
+                                Style="{StaticResource SummaryActionButtonStyle}"
                                 Margin="0,0,10,0"
                                 Click="OpenExtension_Click"
+                                PreviewMouseLeftButtonUp="SummaryActionButton_PreviewMouseLeftButtonUp"
                                 ToolTip="{loc:Localized 扩展市场}">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                <Path Data="{StaticResource FluentIntegrationIcon}"
-                                      Width="17" Height="17" Stretch="Uniform"
-                                      Fill="{DynamicResource AccentBlue}"/>
-                                <TextBlock Text="{loc:Localized 扩展}" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                                <Path Data="{StaticResource FluentBoxIcon}"
+                                      Width="18" Height="18" Stretch="Uniform"
+                                      Style="{StaticResource SummaryActionIconStyle}"
+                                      Margin="0,0,7,0"/>
+                                <TextBlock Text="{loc:Localized 扩展}" Style="{StaticResource SummaryActionTextStyle}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button x:Name="PlaybackButton"
-                                Style="{StaticResource SummaryButtonStyle}"
+                                Style="{StaticResource SummaryActionButtonStyle}"
                                 Margin="0,0,10,0"
-                                Click="OpenPlayback_Click">
+                                Click="OpenPlayback_Click"
+                                PreviewMouseLeftButtonUp="SummaryActionButton_PreviewMouseLeftButtonUp">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                <Path Data="{StaticResource FluentVideoIcon}"
-                                      Width="17" Height="17" Stretch="Uniform"
-                                      Fill="{DynamicResource AccentBlue}"/>
-                                <TextBlock Text="回放" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                                <Path Data="{StaticResource FluentHistoryIcon}"
+                                      Width="18" Height="18" Stretch="Uniform"
+                                      Fill="{x:Null}"
+                                      Style="{StaticResource SummaryActionStrokeIconStyle}"
+                                      StrokeThickness="1.8"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round"
+                                      Margin="0,0,7,0"/>
+                                <TextBlock Text="回放" Style="{StaticResource SummaryActionTextStyle}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                         <Button x:Name="SettingsButton"
-                                Style="{StaticResource SummaryButtonStyle}"
-                                Click="OpenSettings_Click">
+                                Style="{StaticResource SummaryActionButtonStyle}"
+                                Click="OpenSettings_Click"
+                                PreviewMouseLeftButtonUp="SummaryActionButton_PreviewMouseLeftButtonUp">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                 <Path Data="{StaticResource FluentSettingsIcon}"
-                                      Width="17" Height="17" Stretch="Uniform"
-                                      Fill="{DynamicResource TextSecondary}"/>
-                                <TextBlock Text="设置" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                                      Width="18" Height="18" Stretch="Uniform"
+                                      Style="{StaticResource SummaryActionIconStyle}"
+                                      Margin="0,0,7,0"/>
+                                <TextBlock Text="设置" Style="{StaticResource SummaryActionTextStyle}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>

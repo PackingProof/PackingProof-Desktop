@@ -1102,7 +1102,8 @@ public static class WorkstationNetwork
     internal sealed class HostReporter
     {
         private readonly object _lock = new();
-        private readonly HashSet<string> _seenNodeIds = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, int> _nodeIndexes =
+            new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _seenAddresses = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<PackingProofNodeInfo> _hosts = new();
         private readonly IProgress<PackingProofNodeInfo>? _progress;
@@ -1115,14 +1116,32 @@ public static class WorkstationNetwork
                 return;
 
             string address = NormalizeAddress(node.Address);
+            bool report = false;
             lock (_lock)
             {
-                if (!_seenNodeIds.Add(node.NodeId))
-                    return;
-                if (!_seenAddresses.Add(address))
-                    return;
-                _hosts.Add(node);
+                if (_nodeIndexes.TryGetValue(node.NodeId, out int index))
+                {
+                    PackingProofNodeInfo existing = _hosts[index];
+                    if (existing.IsDiscoveryOnly && node.IsValidHost)
+                    {
+                        _seenAddresses.Remove(NormalizeAddress(existing.Address));
+                        _seenAddresses.Add(address);
+                        _hosts[index] = node;
+                        report = true;
+                    }
+                }
+                else
+                {
+                    if (!_seenAddresses.Add(address))
+                        return;
+                    _nodeIndexes[node.NodeId] = _hosts.Count;
+                    _hosts.Add(node);
+                    report = true;
+                }
             }
+            if (!report)
+                return;
+
             _progress?.Report(node);
         }
 
@@ -1133,6 +1152,15 @@ public static class WorkstationNetwork
                 return _hosts.ToList();
             }
         }
+    }
+
+    internal static bool ShouldProbeAnnounceForNodeInfo(
+        UdpDiscoveryClient.Announce announce)
+    {
+        ArgumentNullException.ThrowIfNull(announce);
+        return announce.HttpPort > 0
+            && (announce.WebHostEnabled
+                || announce.CapabilitySchemaVersion == 0);
     }
 
     public static async Task<IReadOnlyList<PackingProofNodeInfo>> FindHostsAsync(
@@ -1263,7 +1291,7 @@ public static class WorkstationNetwork
                 .ConfigureAwait(false))
             {
                 token.ThrowIfCancellationRequested();
-                if (!announce.WebHostEnabled || announce.HttpPort == 0)
+                if (!ShouldProbeAnnounceForNodeInfo(announce))
                 {
                     reporter.Report(new PackingProofNodeInfo
                     {

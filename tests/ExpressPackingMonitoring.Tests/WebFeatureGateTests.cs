@@ -27,7 +27,7 @@ public sealed class WebFeatureGateTests
     }
 
     [Fact]
-    public void PhotoRoutesRequirePhotoCaptureEvenWhenMediaPlaybackIsEnabled()
+    public void ExistingPhotoRoutesRemainReadableWithoutPhotoCapture()
     {
         ProductFeatures features = FullFeatures() with { PhotoCapture = false };
         var gate = new WebFeatureGate(Compose(
@@ -35,12 +35,22 @@ public sealed class WebFeatureGateTests
             ProductRoleCapabilityMapper.RecordingHost));
 
         Assert.True(gate.Evaluate("/api/videos", "GET").Allowed);
-        WebFeatureGateDecision decision =
-            gate.Evaluate("/api/photos/1/download", "GET");
-        Assert.False(decision.Allowed);
-        Assert.Equal(404, decision.StatusCode);
-        Assert.Equal("photoCapture", decision.Capability);
-        Assert.Equal("photos", decision.RouteGroup);
+        Assert.True(gate.Evaluate("/api/photos", "GET").Allowed);
+        Assert.True(gate.Evaluate("/api/photos/1/download", "GET").Allowed);
+    }
+
+    [Fact]
+    public void MobileBackupHostCanReadExistingPhotosWithoutCaptureCapability()
+    {
+        var gate = new WebFeatureGate(Compose(
+            FullFeatures(),
+            ProductRoleCapabilityMapper.MobileBackupHost));
+
+        Assert.False(gate.Capabilities.Features.PhotoCapture);
+        Assert.True(gate.Evaluate("/api/media", "GET").Allowed);
+        Assert.True(gate.Evaluate("/api/photos", "GET").Allowed);
+        Assert.True(gate.Evaluate("/api/photos/1/thumbnail", "GET").Allowed);
+        Assert.True(gate.Evaluate("/api/photos/1/download", "GET").Allowed);
     }
 
     [Fact]

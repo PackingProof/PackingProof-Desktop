@@ -88,7 +88,9 @@ public partial class FirstUseSetupWizardWindow : Window
                 _recognitionFrameHeight),
             confirmationHitsProvider: () => _config.CameraSameBarcodeConfirmationHits,
             // 向导与主界面共用同一份识别服务，二维码开关跟随设置，不另做一套
-            qrCodeEnabledProvider: () => _config.EnableCameraBarcodeQrCode);
+            qrCodeEnabledProvider: () => _config.EnableCameraBarcodeQrCode,
+            barcodeRecognitionPercentProvider:
+                () => _config.CameraBarcodeRecognitionPercent);
         _cameraBarcodeRecognition.StatusChanged += CameraBarcodeRecognition_StatusChanged;
         _stepTexts = new List<TextBlock>
         {

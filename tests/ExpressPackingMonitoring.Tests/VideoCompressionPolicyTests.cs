@@ -73,6 +73,66 @@ public sealed class VideoCompressionPolicyTests
         Assert.Equal(VideoCompressionFailureKind.None, valid);
     }
 
+    [Fact]
+    public void SmallSource_AllowsFeasiblePercentageCompression()
+    {
+        long sourceBytes = VideoCompressionPolicy.Mebibyte / 2;
+
+        Assert.True(VideoCompressionPolicy.TryValidateTarget(
+            sourceBytes,
+            sourceBytes,
+            7,
+            out VideoCompressionFailureKind transcode));
+        Assert.Equal(VideoCompressionFailureKind.None, transcode);
+
+        Assert.True(VideoCompressionPolicy.TryValidateTarget(
+            sourceBytes,
+            sourceBytes / 2,
+            7,
+            out VideoCompressionFailureKind compressed));
+        Assert.Equal(VideoCompressionFailureKind.None, compressed);
+
+        Assert.False(VideoCompressionPolicy.TryValidateTarget(
+            sourceBytes,
+            10L * 1024,
+            7,
+            out VideoCompressionFailureKind tooSmall));
+        Assert.Equal(VideoCompressionFailureKind.TargetTooSmall, tooSmall);
+    }
+
+    [Fact]
+    public void DefaultTarget_DoesNotApplyMinimumSizeFloor()
+    {
+        long sourceBytes = 141L * 1024;
+
+        long targetBytes = VideoCompressionPolicy.GetDefaultTargetBytes(
+            sourceBytes,
+            VideoCompressionCodecMode.H265);
+
+        Assert.InRange(targetBytes, 50L * 1024, 60L * 1024);
+        Assert.True(
+            VideoCompressionPolicy.TryValidateTarget(
+                sourceBytes,
+                targetBytes,
+                3,
+                out VideoCompressionFailureKind failure));
+        Assert.Equal(VideoCompressionFailureKind.None, failure);
+    }
+
+    [Fact]
+    public void SmallLocalRecording_RemainsAvailableForTranscode()
+    {
+        var video = new VideoItem
+        {
+            FullPath = @"D:\recordings\small.mp4",
+            FileSizeBytes = VideoCompressionPolicy.Mebibyte / 3,
+            DurationSeconds = 7
+        };
+
+        Assert.True(video.CanTranscode);
+        Assert.Equal("", video.TranscodeBlockedHint);
+    }
+
     [Theory]
     [InlineData((int)VideoCompressionCodecMode.H264, "H264")]
     [InlineData((int)VideoCompressionCodecMode.H265, "H265")]
@@ -232,6 +292,34 @@ public sealed class VideoCompressionPolicyTests
     }
 
     [Fact]
+    public void ClipOutputFileName_NormalizesRecordingModeTokens()
+    {
+        DateTime createdAt = new(2026, 11, 29, 17, 56, 15);
+        var options = new ClipOutputOptions(
+            ClipOutputMode.Compressed,
+            2 * VideoCompressionPolicy.Mebibyte,
+            VideoCompressionCodecMode.H264);
+
+        string returnName = VideoClipFilePolicy.BuildOutputFileName(
+            "JDVA03821223119_20260917_013721_退货",
+            "6dc4cdf0abcdef",
+            createdAt,
+            options);
+        string shippingName = VideoClipFilePolicy.BuildOutputFileName(
+            "JDVA03821223119_20260917_013721_发货",
+            "abcdef6dc4cdf0",
+            createdAt,
+            options);
+
+        Assert.Equal(
+            "JDVA03821223119_20260917_013721_Return_clip_20261129_175615_6dc4cdf0_H264_compressed.mp4",
+            returnName);
+        Assert.Equal(
+            "JDVA03821223119_20260917_013721_Ship_clip_20261129_175615_abcdef6d_H264_compressed.mp4",
+            shippingName);
+    }
+
+    [Fact]
     public void ClipTargetValidation_UsesTheActualRangeBeforeQueueing()
     {
         string path = Path.Combine(
@@ -385,9 +473,9 @@ public sealed class VideoCompressionPolicyTests
         string compressionService = ReadProjectFile(
             Path.Combine("Services", "VideoCompressionService.cs"));
 
-        Assert.Contains("Header=\"{loc:Localized 导出压缩版本…}\"", playbackXaml);
-        Assert.Contains("Click=\"CompressVideo_Click\"", playbackXaml);
-        Assert.Contains("IsEnabled=\"{Binding CanCompress}\"", playbackXaml);
+        Assert.Contains("Header=\"{loc:Localized 转码导出…}\"", playbackXaml);
+        Assert.Contains("Click=\"OpenTranscodeDialog_Click\"", playbackXaml);
+        Assert.Contains("IsEnabled=\"{Binding CanTranscode}\"", playbackXaml);
         Assert.Contains("Header=\"{loc:Localized 剪辑}\"", playbackXaml);
         Assert.Contains("Click=\"OpenWebClipMenu_Click\"", playbackXaml);
         Assert.True(
@@ -395,11 +483,18 @@ public sealed class VideoCompressionPolicyTests
                 "Header=\"{loc:Localized 剪辑}\"",
                 StringComparison.Ordinal)
             < playbackXaml.IndexOf(
-                "Header=\"{loc:Localized 导出压缩版本…}\"",
+                "Header=\"{loc:Localized 转码导出…}\"",
                 StringComparison.Ordinal),
-            "剪辑应当排在导出压缩版本上方");
+            "剪辑应当排在转码导出上方");
         Assert.DoesNotContain("x:Name=\"BtnCompressVideo\"", playbackXaml);
         Assert.DoesNotContain("<TextBox", dialogXaml);
+        Assert.DoesNotContain("DialogTitleText", dialogXaml);
+        Assert.Contains("Width=\"620\"", dialogXaml);
+        Assert.Contains("Height=\"440\"", dialogXaml);
+        Assert.Contains("MinWidth=\"540\"", dialogXaml);
+        Assert.Contains("MinHeight=\"420\"", dialogXaml);
+        Assert.Contains("<Setter Property=\"MinWidth\" Value=\"54\"/>", dialogXaml);
+        Assert.Contains("<Setter Property=\"Margin\" Value=\"0,0,6,0\"/>", dialogXaml);
         Assert.Contains("x:Name=\"TargetSizeSlider\"", dialogXaml);
         Assert.Contains(
             "Style=\"{StaticResource AccentSliderStyle}\"",

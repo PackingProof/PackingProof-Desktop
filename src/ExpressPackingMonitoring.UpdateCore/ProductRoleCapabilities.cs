@@ -270,6 +270,7 @@ public static class ProductRoleCapabilityMapper
                 canStartWebHost: true,
                 RouteGroups(
                     "media-library",
+                    "photos",
                     "clip",
                     "compress",
                     "orders-v0",

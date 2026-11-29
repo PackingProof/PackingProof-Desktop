@@ -14,6 +14,7 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -376,6 +377,30 @@ public partial class PrintWorkstationWindow : Window
     private void OpenExtension_Click(object sender, RoutedEventArgs e) =>
         OpenExtensionMarket(this);
 
+    private void SummaryActionButton_PreviewMouseLeftButtonUp(
+        object sender,
+        MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button button)
+            return;
+
+        if (ReferenceEquals(button, ExtensionButton))
+        {
+            OpenExtension_Click(button, e);
+            return;
+        }
+
+        if (ReferenceEquals(button, SettingsButton))
+        {
+            OpenSettings_Click(button, e);
+            return;
+        }
+
+        if (ReferenceEquals(button, PlaybackButton))
+            OpenPlayback_Click(button, e);
+    }
+
     private void OpenPlayback_Click(object sender, RoutedEventArgs e)
     {
         if (_playbackWindow is { IsLoaded: true })
@@ -412,14 +437,38 @@ public partial class PrintWorkstationWindow : Window
             canDeleteRecords: DeploymentCapabilities
                 .ForPreset(DeploymentPresets.MobileBackupHost)
                 .CanDeleteRecordings,
+            deletePhotoHandler: DeletePhotoAsync,
+            deleteRecordingHandler: DeleteRecordingPackageAsync,
             webClipUrlProvider: BuildLocalWebClipUrlAsync,
-            validatedEncoders: _config.ValidatedEncodersCache)
+            validatedEncoders: _config.ValidatedEncodersCache,
+            photoStore: _host.PhotoStore)
         {
             Owner = this
         };
         _playbackWindow.Closed += (_, _) => _playbackWindow = null;
         _playbackWindow.Show();
     }
+
+    private Task<RecordingDeleteResult> DeleteRecordingPackageAsync(
+        long recordingRecordId,
+        CancellationToken cancellationToken)
+    {
+        var service = new RecordingDeleteService(
+            _host.Database,
+            photoStore: _host.PhotoStore,
+            acquirePhotoFileLease: timeout =>
+                _host.PhotoService.TryEnterFileOperation(
+                    timeout,
+                    out IDisposable? lease)
+                    ? lease
+                    : null);
+        return service.DeleteRecordingAsync(
+            recordingRecordId,
+            cancellationToken);
+    }
+
+    private Task DeletePhotoAsync(long photoId) =>
+        _host.PhotoService.DeleteLocalPhotoAsync(photoId);
 
     private Task<string?> BuildLocalWebClipUrlAsync(VideoItem video)
     {
