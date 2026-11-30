@@ -381,7 +381,20 @@ namespace ExpressPackingMonitoring.ViewModels
         }
 
         /// <summary>启动时预生成一次指令条码图片，用户点"打开所在位置"时目录里已经有文件</summary>
-        private void PrimeCommandBarcodeImages() => _ = Task.Run(RefreshCommandBarcodeImageFiles);
+        private void PrimeCommandBarcodeImages() =>
+            _ = PrimeCommandBarcodeImagesAsync();
+
+        private async Task PrimeCommandBarcodeImagesAsync()
+        {
+            try
+            {
+                await RefreshCommandBarcodeImageFilesAsync();
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error("Print", "Generating command barcode images failed", ex);
+            }
+        }
 
         private void PrimePhotoArchiveResume()
         {
@@ -548,6 +561,21 @@ namespace ExpressPackingMonitoring.ViewModels
             {
                 RuntimeLog.Error("Print", "Generating command barcode images failed", ex);
                 return 0;
+            }
+        }
+
+        internal async Task<int> RefreshCommandBarcodeImageFilesAsync()
+        {
+            await _commandBarcodeImageGeneration.WaitAsync();
+            try
+            {
+                return await WpfStaThread.RunAsync(
+                    RefreshCommandBarcodeImageFiles,
+                    "指令条码图片生成");
+            }
+            finally
+            {
+                _commandBarcodeImageGeneration.Release();
             }
         }
 

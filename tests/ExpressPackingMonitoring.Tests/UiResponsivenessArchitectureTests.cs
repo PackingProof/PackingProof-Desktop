@@ -238,6 +238,64 @@ public sealed class UiResponsivenessArchitectureTests
     }
 
     [Fact]
+    public void CommandBarcodeImageExportUsesADedicatedStaThread()
+    {
+        string source = ReadProjectFile("UI", "MainWindow.xaml.cs");
+        string scanner = ReadProjectFile(
+            "ViewModels",
+            "MainViewModel.Scanner.cs");
+        int handlerStart = source.IndexOf(
+            "private async void OpenBarcodeImageFolder_Click",
+            StringComparison.Ordinal);
+        int handlerEnd = source.IndexOf(
+            "private void PrintCommandBarcodes",
+            handlerStart,
+            StringComparison.Ordinal);
+
+        Assert.True(handlerStart >= 0);
+        Assert.True(handlerEnd > handlerStart);
+        string handler = source[handlerStart..handlerEnd];
+
+        Assert.Contains(
+            "await vm.RefreshCommandBarcodeImageFilesAsync();",
+            handler,
+            StringComparison.Ordinal);
+        Assert.Contains("_barcodeImageExportRunning", handler, StringComparison.Ordinal);
+        Assert.Contains("WpfStaThread.RunAsync(", scanner, StringComparison.Ordinal);
+        Assert.Contains("await _commandBarcodeImageGeneration.WaitAsync();", scanner,
+            StringComparison.Ordinal);
+        Assert.Contains("_commandBarcodeImageGeneration.Release();", scanner,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WpfStaThreadRunsRenderingOnADedicatedStaThread()
+    {
+        int callerThreadId = Environment.CurrentManagedThreadId;
+        (int ThreadId, ApartmentState Apartment) state =
+            await ExpressPackingMonitoring.UI.WpfStaThread.RunAsync(
+                () => (
+                    Environment.CurrentManagedThreadId,
+                    Thread.CurrentThread.GetApartmentState()),
+                "STA 测试");
+
+        Assert.NotEqual(callerThreadId, state.ThreadId);
+        Assert.Equal(ApartmentState.STA, state.Apartment);
+    }
+
+    [Fact]
+    public void WpfStaThreadReportsThreadStartFailures()
+    {
+        string source = ReadProjectFile("UI", "WpfStaThread.cs");
+
+        Assert.Contains("completion.TrySetException(ex);", source,
+            StringComparison.Ordinal);
+        Assert.Contains("thread.SetApartmentState(ApartmentState.STA);", source,
+            StringComparison.Ordinal);
+        Assert.Contains("IsBackground = true", source, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void SettingsIntegrationPollingCollectsDataOffTheUiThread()
     {
         string source = ReadProjectFile("UI", "SettingsWindow.xaml.cs");

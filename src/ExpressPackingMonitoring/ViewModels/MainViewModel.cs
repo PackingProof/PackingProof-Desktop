@@ -788,6 +788,7 @@ namespace ExpressPackingMonitoring.ViewModels
         // 条形码（自动计算）
         private string _barcode1Label;
         private string _barcode2Label;
+        private readonly SemaphoreSlim _commandBarcodeImageGeneration = new(1, 1);
         private string _barcode1Payload = "CLEAR";
         private string _barcode2Payload = "START";
         private BitmapSource _barcode1Image;

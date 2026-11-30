@@ -34,6 +34,7 @@ namespace ExpressPackingMonitoring.UI
         private DateTime _lastScanInputCharAt = DateTime.MinValue;
         private int _lastScanInputLength;
         private bool _testOrderSending;
+        private bool _barcodeImageExportRunning;
         private const double TopModeButtonTextWidth = 130;
         private const double TopPhotoButtonTextWidth = 160;
         private const double TopRecordButtonTextWidth = 160;
@@ -833,20 +834,35 @@ namespace ExpressPackingMonitoring.UI
         /// 重新生成整套指令条码图片（固定放在用户数据目录下，覆盖旧文件）并打开该文件夹。
         /// 菜单项和条码面板上的图标按钮共用这里，用户不需要再选保存位置。
         /// </summary>
-        private void OpenBarcodeImageFolder_Click(object sender, RoutedEventArgs e)
+        private async void OpenBarcodeImageFolder_Click(object sender, RoutedEventArgs e)
         {
-            if (DataContext is not MainViewModel vm)
+            if (DataContext is not MainViewModel vm || _barcodeImageExportRunning)
                 return;
 
-            int generated = vm.RefreshCommandBarcodeImageFiles();
-            if (generated <= 0)
+            _barcodeImageExportRunning = true;
+            BtnExportAllBarcodes.IsEnabled = false;
+            try
             {
-                AppDialog.Error(this, AppLanguage.Get("条码图片生成失败"), AppLanguage.Get("指令条码"));
-                return;
-            }
+                int generated = await vm.RefreshCommandBarcodeImageFilesAsync();
+                if (generated <= 0)
+                {
+                    AppDialog.Error(this, AppLanguage.Get("条码图片生成失败"), AppLanguage.Get("指令条码"));
+                    return;
+                }
 
-            WindowsShellFileLocator.OpenFolder(AppPaths.CommandBarcodeImageDir);
-            vm.ShowToast(AppLanguage.Format("已生成指令条码图片", generated));
+                WindowsShellFileLocator.OpenFolder(AppPaths.CommandBarcodeImageDir);
+                vm.ShowToast(AppLanguage.Format("已生成指令条码图片", generated));
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Error("Print", "Generating command barcode images failed", ex);
+                AppDialog.Error(this, AppLanguage.Get("条码图片生成失败"), AppLanguage.Get("指令条码"));
+            }
+            finally
+            {
+                _barcodeImageExportRunning = false;
+                BtnExportAllBarcodes.IsEnabled = true;
+            }
         }
 
         private void PrintCommandBarcodes(
