@@ -23,6 +23,7 @@ internal sealed class FeedbackPackageService
     internal const int MaxPackagesToKeep = 10;
     internal const int MaxCrashDumpsToInclude = 1;
     internal const long MaxCrashDumpBytes = 512L * 1024 * 1024;
+    internal const int MaxSystemEventFileBytes = 1024 * 1024;
     private const string RedactedMarker = "已脱敏";
     private static string ZipPrefix => BrandMetadata.ArtifactPrefix + "_Feedback_";
     private static readonly HashSet<string> CrashDumpExtensions =
@@ -33,19 +34,23 @@ internal sealed class FeedbackPackageService
     private readonly string _appVersion;
     private readonly string _commitId;
     private readonly Func<FeedbackHardwareInfo> _hardwareInfoProvider;
+    private readonly Func<WindowsSystemEventLogSnapshot> _systemEventProvider;
 
     internal FeedbackPackageService(
         string userDataDir,
         string? feedbackDir = null,
         string? appVersion = null,
         string? commitId = null,
-        Func<FeedbackHardwareInfo>? hardwareInfoProvider = null)
+        Func<FeedbackHardwareInfo>? hardwareInfoProvider = null,
+        Func<WindowsSystemEventLogSnapshot>? systemEventProvider = null)
     {
         _userDataDir = userDataDir ?? throw new ArgumentNullException(nameof(userDataDir));
         _feedbackDir = feedbackDir ?? Path.Combine(userDataDir, "cache", "feedback");
         _appVersion = string.IsNullOrWhiteSpace(appVersion) ? AppVersion.Current : appVersion;
         _commitId = string.IsNullOrWhiteSpace(commitId) ? AppVersion.CommitShortId : commitId;
         _hardwareInfoProvider = hardwareInfoProvider ?? FeedbackHardwareInfo.Collect;
+        _systemEventProvider = systemEventProvider
+            ?? (() => WindowsSystemEventLogCollector.Collect(DateTimeOffset.Now));
     }
 
     internal string CreatePackage(out IReadOnlyList<string> warnings)
@@ -57,6 +62,7 @@ internal sealed class FeedbackPackageService
         try
         {
             CopyLogs(stagingDir, warningList);
+            CopySystemEvents(stagingDir, warningList);
             CopyConfig(stagingDir, warningList);
             CopyDatabaseSnapshot(stagingDir, warningList);
             CopyScanEventSnapshot(stagingDir, warningList);
@@ -177,6 +183,70 @@ internal sealed class FeedbackPackageService
         {
             warnings.Add($"config.json 处理失败：{ex.Message}");
         }
+    }
+
+    private void CopySystemEvents(
+        string stagingDir,
+        List<string> warnings)
+    {
+        try
+        {
+            WindowsSystemEventLogSnapshot snapshot = _systemEventProvider();
+            WriteSystemEventFile(
+                Path.Combine(stagingDir, "log", "windows-system-events.txt"),
+                snapshot);
+        }
+        catch (Exception ex)
+        {
+            warnings.Add($"Windows 系统事件读取失败：{ex.Message}");
+        }
+    }
+
+    internal static void WriteSystemEventFile(
+        string destinationPath,
+        WindowsSystemEventLogSnapshot snapshot)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+        var builder = new StringBuilder();
+        builder.AppendLine("Windows 系统事件");
+        builder.AppendLine($"采集时间：{snapshot.CollectedAt:yyyy-MM-dd HH:mm:ss zzz}");
+        builder.AppendLine($"时间范围：{snapshot.Since:yyyy-MM-dd HH:mm:ss zzz} 至 {snapshot.CollectedAt:yyyy-MM-dd HH:mm:ss zzz}");
+        builder.AppendLine("范围：显示/GPU/电源/PnP 目标事件优先，另补充最近严重/错误/警告事件");
+        builder.AppendLine("说明：仅保留时间、级别、Provider、Event ID 和处理后的消息");
+        builder.AppendLine();
+
+        int usedBytes = Encoding.UTF8.GetByteCount(builder.ToString());
+        int contentLimit = MaxSystemEventFileBytes - 512;
+        if (snapshot.Events.Count == 0)
+        {
+            builder.AppendLine("未发现符合条件的系统事件");
+        }
+        else
+        {
+            foreach (WindowsSystemEventLogEntry entry in snapshot.Events
+                         .OrderByDescending(entry => entry.Timestamp))
+            {
+                string block = $"[{entry.Timestamp:yyyy-MM-dd HH:mm:ss zzz}] "
+                    + $"[{entry.Level}] {entry.Provider} / {entry.EventId}"
+                    + Environment.NewLine
+                    + (string.IsNullOrWhiteSpace(entry.Message) ? "（无消息）" : entry.Message)
+                    + Environment.NewLine
+                    + Environment.NewLine;
+                int blockBytes = Encoding.UTF8.GetByteCount(block);
+                if (usedBytes + blockBytes > contentLimit)
+                {
+                    builder.AppendLine("事件较多，后续内容已省略");
+                    break;
+                }
+                builder.Append(block);
+                usedBytes += blockBytes;
+            }
+        }
+
+        if (snapshot.Truncated)
+            builder.AppendLine("目标事件或补充警告超过各自配额，仅保留最近部分");
+
+        File.WriteAllText(destinationPath, builder.ToString(), Encoding.UTF8);
     }
 
     private void CopyDatabaseSnapshot(string stagingDir, List<string> warnings)

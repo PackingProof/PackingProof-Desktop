@@ -151,6 +151,7 @@
     <Compile Include="Services\WpfQrCode.cs" />
     <Compile Include="Services\FeedbackPackageService.cs" />
     <Compile Include="Services\FeedbackContact.cs" />
+    <Compile Include="Services\WindowsSystemEventLogCollector.cs" />
     <Compile Include="Services\SampleContributionPromptPolicy.cs" />
     <Compile Include="Services\VisionSmartZoomPolicy.cs" />
     <Compile Include="Services\VisionObbRuntimePolicy.cs" />

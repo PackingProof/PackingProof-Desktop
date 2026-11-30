@@ -1071,7 +1071,7 @@
   <data name="导出诊断日志" xml:space="preserve"><value>診断ログを保存</value></data>
   <data name="导出日志、配置和数据库，便于定位问题" xml:space="preserve"><value>問題の特定に役立つログ、設定、データベースをエクスポートします</value></data>
   <data name="导出日志、配置、崩溃转储和数据库，便于定位问题" xml:space="preserve"><value>問題の特定に役立つログ、設定、クラッシュ ダンプ、データベースをエクスポートします</value></data>
-  <data name="导出诊断日志确认" xml:space="preserve"><value>実行ログ、設定、利用可能なクラッシュ ダンプ、および完全な録画データベース（注文明細や購入者メッセージなどの個人情報を含む）をローカル アーカイブにまとめます。
+  <data name="导出诊断日志确认" xml:space="preserve"><value>実行ログ、設定、利用可能なクラッシュ ダンプ、最近 7 日間の個人情報を伏せた Windows システム イベント、および完全な録画データベース（注文明細や購入者メッセージなどの個人情報を含む）をローカル アーカイブにまとめます。
 続行しますか？作成後、アーカイブを {0} に送信できます</value></data>
   <data name="诊断包隐私提示" xml:space="preserve"><value>注意: アーカイブには注文データベース、ローカル設定、クラッシュしたプロセスのメモリが含まれる場合があります。関係者以外に転送しないでください</value></data>
   <data name="网络摄像头（手动地址）" xml:space="preserve"><value>ネットワークカメラ（手動アドレス）</value></data>
