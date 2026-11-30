@@ -87,6 +87,14 @@ $wpfTestClasses = @(
     "ZoomGuideEditingRenderTests"
 )
 
+$processIsolatedTestClasses = @(
+    "RecordingDeleteServiceTests"
+)
+$processIsolatedTestExpectedCounts = @{
+    "RecordingDeleteServiceTests" = 21
+}
+$processIsolatedTestBatchSize = 3
+
 function Invoke-DotNet {
     param([string[]]$Arguments)
 
@@ -129,7 +137,7 @@ foreach ($requiredTest in $requiredCoreTests) {
 }
 
 Write-Host "Running release business tests..."
-$businessTestFilter = ($wpfTestClasses |
+$businessTestFilter = (@($wpfTestClasses) + @($processIsolatedTestClasses) |
     ForEach-Object { "FullyQualifiedName!~.$_." }) -join "&"
 Invoke-DotNet -Arguments (@(
     "test", $testsProject, "-c", $Configuration, "--nologo",
@@ -137,6 +145,72 @@ Invoke-DotNet -Arguments (@(
     "--blame-hang-timeout", "5m", "--blame-hang-dump-type", "none",
     "--filter", $businessTestFilter
 ) + $visionArguments)
+
+Write-Host "Running rename-heavy deletion tests in isolated batches..."
+$isolatedExecutedTestCount = 0
+$isolatedTrxDirectory = Join-Path $artifactsRoot "trx"
+New-Item -ItemType Directory -Force -Path $isolatedTrxDirectory | Out-Null
+foreach ($testClass in $processIsolatedTestClasses) {
+    $methodPrefix = "ExpressPackingMonitoring.Tests.$testClass."
+    $isolatedTests = $testList -split "\r?\n" |
+        ForEach-Object { $_.Trim() } |
+        Where-Object { $_.StartsWith($methodPrefix, [System.StringComparison]::Ordinal) } |
+        Sort-Object -Unique
+    if ($isolatedTests.Count -eq 0) {
+        throw "$testClass discovery returned no test methods"
+    }
+    $expectedTestCount = $processIsolatedTestExpectedCounts[$testClass]
+    if ($null -eq $expectedTestCount) {
+        throw "$testClass is missing an expected test count"
+    }
+    if ($isolatedTests.Count -ne $expectedTestCount) {
+        throw "$testClass discovered $($isolatedTests.Count) tests; expected $expectedTestCount"
+    }
+
+    Write-Host "  $testClass ($($isolatedTests.Count) tests)"
+    $batchIndex = 0
+    for ($offset = 0; $offset -lt $isolatedTests.Count; $offset += $processIsolatedTestBatchSize) {
+        $batchIndex++
+        $isolatedBatch = @($isolatedTests |
+            Select-Object -Skip $offset -First $processIsolatedTestBatchSize)
+        $isolatedTestFilter = ($isolatedBatch |
+            ForEach-Object { "FullyQualifiedName=$_" }) -join "|"
+        $trxFileName = "recording-delete-{0:D3}.trx" -f $batchIndex
+        $trxPath = Join-Path $isolatedTrxDirectory $trxFileName
+        Write-Host "    $($isolatedBatch -join ', ')"
+        Invoke-DotNet -Arguments (@(
+            "test", $testsProject, "-c", $Configuration, "--nologo",
+            "--no-build", "--no-restore", "--artifacts-path", $artifactsRoot,
+            "--blame-hang-timeout", "2m", "--blame-hang-dump-type", "none",
+            "--filter", $isolatedTestFilter,
+            "--results-directory", $isolatedTrxDirectory,
+            "--logger", "trx;LogFileName=$trxFileName"
+        ) + $visionArguments)
+        if (-not (Test-Path -LiteralPath $trxPath)) {
+            throw "Isolated test result was not created: $trxPath"
+        }
+        [xml]$trx = [System.IO.File]::ReadAllText($trxPath, [System.Text.Encoding]::UTF8)
+        $counters = $trx.TestRun.ResultSummary.Counters
+        $passedCount = [int]$counters.passed
+        $failedCount = [int]$counters.failed + [int]$counters.error
+        $notExecutedCount = [int]$counters.notExecuted
+        $totalCount = [int]$counters.total
+        if ($totalCount -ne $isolatedBatch.Count -or
+            $passedCount -ne $isolatedBatch.Count -or
+            $failedCount -ne 0 -or
+            $notExecutedCount -ne 0) {
+            throw "Isolated batch result mismatch. Expected $($isolatedBatch.Count) passed tests; total=$totalCount passed=$passedCount failed=$failedCount notExecuted=$notExecutedCount"
+        }
+        $isolatedExecutedTestCount += $passedCount
+    }
+}
+$expectedIsolatedTestCount = ($processIsolatedTestClasses |
+    ForEach-Object { $processIsolatedTestExpectedCounts[$_] } |
+    Measure-Object -Sum).Sum
+if ($isolatedExecutedTestCount -ne $expectedIsolatedTestCount) {
+    throw "Executed $isolatedExecutedTestCount rename-heavy deletion tests; expected $expectedIsolatedTestCount"
+}
+Write-Host "Rename-heavy deletion tests passed: $isolatedExecutedTestCount"
 
 Write-Host "Running isolated WPF test classes..."
 foreach ($testClass in $wpfTestClasses) {
