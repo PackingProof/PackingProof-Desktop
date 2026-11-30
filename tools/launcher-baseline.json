@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "protocol_version": 1,
-  "version": "0.0.110",
-  "tag": "launcher-v0.0.110",
+  "version": "0.0.111",
+  "tag": "launcher-v0.0.111",
   "artifact_prefix": "PackingProof",
-  "release_tag": "v0.0.110",
+  "release_tag": "v0.0.111",
   "runtime": "win-x64",
   "update_check_url": "https://gitee.com/api/v5/repos/PackingProof/PackingProof-Desktop/releases/latest",
   "required_app_protocol": 0,
@@ -37,10 +37,10 @@
     "ExpressPackingMonitoring.UpdateCore/UpdateReleaseSelection.cs"
   ],
   "package": {
-    "file": "PackingProof_LauncherPatch_v0.0.110.zip",
-    "size": 3304699,
-    "sha256": "9dd245491c20e014012d7eb81e5bdbf594e72ea01cd27f593181ea6c177b8458",
+    "file": "PackingProof_LauncherPatch_v0.0.111.zip",
+    "size": 3304703,
+    "sha256": "bf055b754b1b3d04dcec3731fc42823f3fada512d83783dd4b1deaaf45a3e50d",
     "executable_size": 7230976,
-    "executable_sha256": "fddb20c38bf476be5854dcc9417b1ed6d05873ca9edb74e94a24ed6dfd72760b"
+    "executable_sha256": "9242f4df856f03bf666cafd1b0212d156f2dad76fc5c428e183b992722143c16"
   }
 }

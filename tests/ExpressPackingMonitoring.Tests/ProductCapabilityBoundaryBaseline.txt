@@ -10,7 +10,7 @@ src/ExpressPackingMonitoring/UI/FirstUseSetupWizardWindow.xaml.cs|Config\s*\.\s*
 src/ExpressPackingMonitoring/UI/MainWindow.DevicePermissions.cs|Config\s*\.\s*DeploymentPreset(?!\s*=)|1
 src/ExpressPackingMonitoring/UI/SettingsWindow.xaml.cs|Config\s*\.\s*DeploymentPreset(?!\s*=)|2
 src/ExpressPackingMonitoring/ViewModels/MainViewModel.Integration.cs|Config\s*\.\s*DeploymentPreset(?!\s*=)|6
-src/ExpressPackingMonitoring/ViewModels/MainViewModel.Media.cs|Config\s*\.\s*DeploymentPreset(?!\s*=)|4
+src/ExpressPackingMonitoring/ViewModels/MainViewModel.Media.cs|Config\s*\.\s*DeploymentPreset(?!\s*=)|3
 src/ExpressPackingMonitoring/ViewModels/MainViewModel.Media.cs|DeploymentCapabilities\s*\.\s*ForPreset|1
 src/ExpressPackingMonitoring/ViewModels/MainViewModel.Scanner.cs|BrandMetadata\s*\.\s*ProductFeatures|1
 src/ExpressPackingMonitoring/ViewModels/MainViewModel.Settings.cs|Config\s*\.\s*DeploymentPreset(?!\s*=)|6

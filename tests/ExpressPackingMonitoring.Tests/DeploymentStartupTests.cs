@@ -2221,7 +2221,7 @@ public sealed class DeploymentStartupTests
             "playbackWindow.Show();",
             StringComparison.Ordinal);
         int finalizeStorage = playbackMethod.IndexOf(
-            "_ = FinalizePlaybackStorageAsync(playbackWindow, folderPath);",
+            "_ = FinalizePlaybackStorageAsync(",
             StringComparison.Ordinal);
         Assert.True(assignWindow >= 0);
         Assert.True(showWindow > assignWindow);
@@ -2288,7 +2288,7 @@ public sealed class DeploymentStartupTests
             StringComparison.Ordinal);
         string finalizeMethod = mainSource[finalizeStart..webClipStart];
         Assert.Contains(
-            "AppConfig storageConfig = CapturePlaybackStorageConfig();",
+            "AppConfig storageConfig = CapturePlaybackStorageConfig(deploymentPreset);",
             finalizeMethod,
             StringComparison.Ordinal);
         Assert.Contains(

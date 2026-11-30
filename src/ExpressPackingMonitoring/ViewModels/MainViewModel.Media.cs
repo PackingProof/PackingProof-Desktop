@@ -90,7 +90,8 @@ namespace ExpressPackingMonitoring.ViewModels
 
             try
             {
-                WebServerMode webServerMode = WebServerModePolicy.Resolve(Config.DeploymentPreset);
+                string deploymentPreset = Config.DeploymentPreset;
+                WebServerMode webServerMode = WebServerModePolicy.Resolve(deploymentPreset);
                 var playbackWindow = new PlaybackWindow(
                     folderPath,
                     _db,
@@ -117,7 +118,7 @@ namespace ExpressPackingMonitoring.ViewModels
                             : () => _webServer.GetRemovedSourceDeviceIds(),
                     // 删除会改录像记录，纯查看端不给这个入口。
                     canDeleteRecords: DeploymentCapabilities
-                        .ForPreset(Config.DeploymentPreset)
+                        .ForPreset(deploymentPreset)
                         .CanDeleteRecordings,
                     prepareMkvForPlayback: PreparePlaybackVideoAsync,
                     webClipUrlProvider:
@@ -142,7 +143,10 @@ namespace ExpressPackingMonitoring.ViewModels
                         _playbackWindow = null;
                 };
                 playbackWindow.Show();
-                _ = FinalizePlaybackStorageAsync(playbackWindow, folderPath);
+                _ = FinalizePlaybackStorageAsync(
+                    playbackWindow,
+                    folderPath,
+                    deploymentPreset);
             }
             catch (Exception ex)
             {
@@ -198,11 +202,12 @@ namespace ExpressPackingMonitoring.ViewModels
 
         private async Task FinalizePlaybackStorageAsync(
             PlaybackWindow playbackWindow,
-            string fallbackPath)
+            string fallbackPath,
+            string deploymentPreset)
         {
             try
             {
-                AppConfig storageConfig = CapturePlaybackStorageConfig();
+                AppConfig storageConfig = CapturePlaybackStorageConfig(deploymentPreset);
                 bool isRecordingWorkstation = IsRecordingWorkstation;
                 PlaybackStorageContext context = await Task.Run(() =>
                 {
@@ -268,10 +273,10 @@ namespace ExpressPackingMonitoring.ViewModels
             }
         }
 
-        private AppConfig CapturePlaybackStorageConfig() =>
+        private AppConfig CapturePlaybackStorageConfig(string deploymentPreset) =>
             new()
             {
-                DeploymentPreset = Config.DeploymentPreset,
+                DeploymentPreset = deploymentPreset,
                 NodeId = Config.NodeId,
                 NodeName = Config.NodeName,
                 StorageLocations = (Config.StorageLocations ?? [])
