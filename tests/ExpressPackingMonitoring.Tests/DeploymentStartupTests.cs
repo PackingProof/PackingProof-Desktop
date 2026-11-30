@@ -2296,6 +2296,10 @@ public sealed class DeploymentStartupTests
             finalizeMethod,
             StringComparison.Ordinal);
         Assert.Contains(
+            "allowDefaultFallback: false",
+            finalizeMethod,
+            StringComparison.Ordinal);
+        Assert.Contains(
             "storageConfig,",
             finalizeMethod,
             StringComparison.Ordinal);

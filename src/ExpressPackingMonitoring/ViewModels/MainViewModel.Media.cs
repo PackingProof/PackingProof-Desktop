@@ -212,7 +212,8 @@ namespace ExpressPackingMonitoring.ViewModels
                     {
                         resolvedPath = ResolveBestStoragePlan(
                             storageConfig,
-                            isRecordingWorkstation).WorkingRootPath;
+                            isRecordingWorkstation,
+                            allowDefaultFallback: false).WorkingRootPath;
                         resolved = !string.IsNullOrWhiteSpace(resolvedPath);
                     }
                     catch (Exception ex)
