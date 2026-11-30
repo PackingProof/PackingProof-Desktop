@@ -93,6 +93,10 @@ public sealed class LauncherBaselineScriptTests
         string manifest = File.ReadAllText(manifestPath, Encoding.UTF8);
         var baseline = JsonDocument.Parse(manifest).RootElement;
         string tag = baseline.GetProperty("tag").GetString()!;
+        Assert.Equal(1, baseline.GetProperty("schema_version").GetInt32());
+        Assert.Equal("0.0.111", baseline.GetProperty("version").GetString());
+        Assert.Equal("launcher-v0.0.111", tag);
+        Assert.Equal("v0.0.111", baseline.GetProperty("release_tag").GetString());
         string sourceFingerprint = baseline.GetProperty("source_fingerprint").GetString()!;
         string packageSha256 = baseline.GetProperty("package").GetProperty("sha256").GetString()!;
         Assert.DoesNotContain(

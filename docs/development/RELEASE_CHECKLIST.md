@@ -34,6 +34,7 @@
 ## 产物与发布校验
 
 - 核对 `/api/node-info` 公布的备份协议、enrollment、鉴权版本及双端最低版本与兼容策略代码一致，更新提示中的手机和电脑下载地址均可用
+- 发布前先运行 `tools\Publish-LauncherBaseline.ps1 -Version <X.Y.Z> -CheckOnly`：退出码 0 复用旧基线；退出码 2 才运行 `-ReuseIfUnchanged` 生成新基线。指纹未变且旧基线附件已在 GitHub/Gitee 可下载时，不修改文件、不重编 AOT
 - 提高任一用户端最低版本时，先发布并确认另一端已有兼容安装包，再发布启用新门禁的主机版本
 - 完整包不包含配置、数据库、日志、录像和其他本机运行状态
 - 完整包必须包含 `app/tools/ffmpeg.exe`，并与 `tools/ffmpeg-baseline.json` 登记的任一兼容身份大小和 SHA256 一致。优先使用自建精简构建以减小包体积；本地产物缺失时允许使用按哈希校验下载的 Gyan essentials，不阻断第三方开发者出包。另用 `pwsh -NoProfile -File tools\ffmpeg-capability-check.ps1` 验证实际选中的二进制可在干净 PATH 启动且能力矩阵完整

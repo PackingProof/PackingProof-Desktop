@@ -228,12 +228,14 @@ public sealed class BrandProfileTests
         Assert.Contains("legacy_product_names = @(", publisher, StringComparison.Ordinal);
         Assert.Contains("AllowPlaceholderBrandSecrets", publisher, StringComparison.Ordinal);
         Assert.Contains("ExtensionMarketPublicKeyIsPlaceholder", publisher, StringComparison.Ordinal);
-        Assert.Contains("$cachedBaselineRoot", publisher, StringComparison.Ordinal);
+        Assert.Contains("Get-LauncherBaselineCacheDirectory", publisher, StringComparison.Ordinal);
         Assert.Contains("brand = [ordered]@{", launcherPublisher, StringComparison.Ordinal);
         Assert.Contains("legacy_product_names = @(", launcherPublisher, StringComparison.Ordinal);
         Assert.Contains("$brand.ArtifactPrefix", noRuntimePublisher, StringComparison.Ordinal);
         Assert.Contains("BrandAppIconRelativePath", macHost, StringComparison.Ordinal);
         Assert.Contains("Get-LauncherBaselineTag", launcherCommon, StringComparison.Ordinal);
+        Assert.Contains("Get-LauncherBaselineCacheDirectory", launcherCommon, StringComparison.Ordinal);
+        Assert.Contains("Join-Path $cacheRoot $directoryName", launcherCommon, StringComparison.Ordinal);
         Assert.Contains("launcher-$ArtifactPrefix-v$normalizedVersion", launcherCommon, StringComparison.Ordinal);
         Assert.Contains("\"Branding\\Brand.props\"", launcherCommon, StringComparison.Ordinal);
         Assert.Contains("brand_profile_sha256=", launcherCommon, StringComparison.Ordinal);

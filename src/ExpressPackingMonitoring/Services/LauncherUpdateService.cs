@@ -26,7 +26,8 @@ internal sealed record LauncherPackageInfo(
     string ExecutableSha256,
     string GiteeUrl = "",
     /// <summary>这个启动器包要求主程序至少具备的能力号（0 = 不要求）。见 <see cref="UpdateCore.LauncherProtocol"/>。</summary>
-    int RequiredAppProtocol = 0);
+    int RequiredAppProtocol = 0,
+    string ReleaseTag = "");
 
 internal sealed record LauncherDownloadFailureState(
     string PackageVersion,
@@ -593,7 +594,8 @@ internal sealed class LauncherUpdateService
             ReadInt64(package, "executable_size"),
             ReadString(package, "executable_sha256"),
             ReadString(package, "gitee_url"),
-            Math.Max(0, ReadInt32(package, "required_app_protocol")));
+            Math.Max(0, ReadInt32(package, "required_app_protocol")),
+            ReadString(package, "release_tag"));
 
         return IsValid(result) ? result : null;
     }
@@ -1107,7 +1109,9 @@ internal sealed class LauncherUpdateService
             fileName = $"{BrandMetadata.ArtifactPrefix}_LauncherPatch_v{package.Version}.zip";
         }
 
-        string tag = "v" + package.Version.Trim().TrimStart('v', 'V');
+        string tag = !string.IsNullOrWhiteSpace(package.ReleaseTag)
+            ? package.ReleaseTag.Trim()
+            : "v" + package.Version.Trim().TrimStart('v', 'V');
         return $"{DefaultGithubDownloadBaseUrl}/{Uri.EscapeDataString(tag)}/{Uri.EscapeDataString(fileName)}";
     }
 

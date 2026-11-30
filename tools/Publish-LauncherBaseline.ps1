@@ -5,6 +5,8 @@ param(
     [string]$UpdateCheckUrl = "",
     [string]$ManifestPath = "",
     [string]$OutputDir = "",
+    [switch]$CheckOnly,
+    [switch]$ReuseIfUnchanged,
     [ValidateRange(0, [int]::MaxValue)]
     [int]$RequiredAppProtocol = 0
 )
@@ -83,6 +85,14 @@ if ([string]::IsNullOrWhiteSpace($UpdateCheckUrl)) {
 }
 $UpdateCheckUrl = $UpdateCheckUrl.Trim()
 
+$fingerprint = Get-LauncherLogicalFingerprint `
+    -RepositoryRoot $repoRoot `
+    -Runtime $Runtime `
+    -UpdateCheckUrl $UpdateCheckUrl `
+    -BrandProfileId $brand.ProfileId `
+    -BrandProfileContentSha256 $brand.ContentSha256
+$baselineTag = Get-LauncherBaselineTag -Version $normalizedVersion -ArtifactPrefix $brand.ArtifactPrefix
+
 if ([string]::IsNullOrWhiteSpace($ManifestPath)) {
     $ManifestPath = $brand.LauncherBaselinePath
 }
@@ -101,12 +111,6 @@ if (-not $outputFullPath.StartsWith(($cacheRoot.TrimEnd('\') + '\'), [System.Str
     throw "Launcher baseline OutputDir must be inside package\launcher-baselines"
 }
 
-$fingerprint = Get-LauncherLogicalFingerprint `
-    -RepositoryRoot $repoRoot `
-    -Runtime $Runtime `
-    -UpdateCheckUrl $UpdateCheckUrl `
-    -BrandProfileId $brand.ProfileId `
-    -BrandProfileContentSha256 $brand.ContentSha256
 $launcherProject = Join-Path $repoRoot "src\ExpressPackingMonitoring.Launcher\ExpressPackingMonitoring.Launcher.csproj"
 $buildArtifacts = Join-Path $outputFullPath "build-artifacts"
 $publishDir = Join-Path $outputFullPath "publish"
@@ -114,7 +118,72 @@ $workDir = Join-Path $outputFullPath "package-work"
 $launcherPath = Join-Path $outputFullPath "ExpressPackingMonitoring.exe"
 $packageName = "$($brand.ArtifactPrefix)_LauncherPatch_v$normalizedVersion.zip"
 $packagePath = Join-Path $outputFullPath $packageName
-$baselineTag = Get-LauncherBaselineTag -Version $normalizedVersion -ArtifactPrefix $brand.ArtifactPrefix
+
+$reuseRequested = $ReuseIfUnchanged -or $CheckOnly
+if ($reuseRequested -and (Test-Path -LiteralPath $manifestFullPath -PathType Leaf)) {
+    try {
+        $existingBaseline = Read-LauncherBaselineManifest -ManifestPath $manifestFullPath
+        $existingTag = [string]$existingBaseline.tag
+        $sameFingerprint = [string]::Equals(
+            $fingerprint,
+            [string]$existingBaseline.source_fingerprint,
+            [System.StringComparison]::OrdinalIgnoreCase)
+        $sameRuntime = [string]::Equals(
+            $Runtime,
+            [string]$existingBaseline.runtime,
+            [System.StringComparison]::OrdinalIgnoreCase)
+        $sameUpdateUrl = [string]::Equals(
+            $UpdateCheckUrl,
+            [string]$existingBaseline.update_check_url,
+            [System.StringComparison]::Ordinal)
+        & git -C $repoRoot rev-parse --verify --quiet "$existingTag^{commit}" 2>$null | Out-Null
+        $tagExists = $LASTEXITCODE -eq 0
+        $sourceUnchanged = $tagExists -and (Test-LauncherBaselineSourceUnchanged `
+            -RepositoryRoot $repoRoot `
+            -Tag $existingTag `
+            -Baseline $existingBaseline `
+            -BrandProfileContentSha256 $brand.ContentSha256)
+        $baselineBelongsToCurrentRelease = [string]::Equals(
+            [string]$existingBaseline.release_tag,
+            "v$normalizedVersion",
+            [System.StringComparison]::OrdinalIgnoreCase)
+        $baselinePublishedOrCurrent = $baselineBelongsToCurrentRelease -or
+            (Test-LauncherBaselinePublished -Baseline $existingBaseline -Brand $brand)
+
+        $existingCacheDirectory = Get-LauncherBaselineCacheDirectory `
+            -RepositoryRoot $repoRoot `
+            -Baseline $existingBaseline `
+            -Brand $brand
+        $existingPackagePath = Join-Path $existingCacheDirectory ([string]$existingBaseline.package.file)
+        $packageValid = $false
+        if (Test-Path -LiteralPath $existingPackagePath -PathType Leaf) {
+            try {
+                Assert-LauncherPackage `
+                    -PackagePath $existingPackagePath `
+                    -Baseline $existingBaseline
+                $packageValid = $true
+            }
+            catch {
+                $packageValid = $false
+            }
+        }
+
+        if ($sameFingerprint -and $sameRuntime -and $sameUpdateUrl -and
+            $sourceUnchanged -and $packageValid -and $baselinePublishedOrCurrent) {
+            Write-Host "Launcher source fingerprint is unchanged."
+            Write-Host "Reusing $existingTag and $($existingBaseline.package.file); no new baseline or tag is needed."
+            exit 0
+        }
+    }
+    catch {
+        Write-Warning "Existing launcher baseline cannot be reused: $($_.Exception.Message)"
+    }
+}
+
+if ($CheckOnly) {
+    Write-Warning "Launcher source changed or the existing baseline is not published; a new baseline is required."
+    exit 2
+}
 
 if (Test-Path -LiteralPath $outputFullPath) {
     Remove-Item -LiteralPath $outputFullPath -Recurse -Force

@@ -38,9 +38,9 @@
   ],
   "package": {
     "file": "PackingProof_LauncherPatch_v0.0.111.zip",
-    "size": 3304703,
-    "sha256": "bf055b754b1b3d04dcec3731fc42823f3fada512d83783dd4b1deaaf45a3e50d",
+    "size": 3304705,
+    "sha256": "fa4116d437ad74e6f27da8beca7040ad8d22c6dbb2307093a5b05377a08d3e0f",
     "executable_size": 7230976,
-    "executable_sha256": "9242f4df856f03bf666cafd1b0212d156f2dad76fc5c428e183b992722143c16"
+    "executable_sha256": "622a46417a5340e0c36d6cc83bd547f84ed5ac51cabff0af15d6a71a201b1d4c"
   }
 }

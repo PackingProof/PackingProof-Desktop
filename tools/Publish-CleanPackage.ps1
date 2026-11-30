@@ -1446,12 +1446,10 @@ function Resolve-LauncherBaselineExecutable {
     )
 
     $baselineVersion = [string]$Baseline.version
-    $cacheDirectory = if ($brand.ProfileId -eq "packingproof") {
-        Join-Path $repoRoot "package\launcher-baselines\v$baselineVersion"
-    }
-    else {
-        Join-Path $repoRoot ("package\launcher-baselines\" + $brand.ArtifactPrefix + "\v$baselineVersion")
-    }
+    $cacheDirectory = Get-LauncherBaselineCacheDirectory `
+        -RepositoryRoot $repoRoot `
+        -Baseline $Baseline `
+        -Brand $brand
     $cachedLauncherPath = Join-Path $cacheDirectory "ExpressPackingMonitoring.exe"
     $cachedPackagePath = Join-Path $cacheDirectory ([string]$Baseline.package.file)
     $legacyPackageRoot = Join-Path $repoRoot ("package\" + $brand.ArtifactPrefix + "+v$baselineVersion")
@@ -1972,13 +1970,11 @@ if ($ReuseExistingLauncherBaseline) {
     }
 }
 if ($launcherPublishedWithRelease) {
-    $cachedBaselineRoot = if ($brand.ProfileId -eq "packingproof") {
-        Join-Path $repoRoot "package\launcher-baselines"
-    }
-    else {
-        Join-Path $repoRoot ("package\launcher-baselines\" + $brand.ArtifactPrefix)
-    }
-    $cachedBaselinePackage = Join-Path $cachedBaselineRoot "$releaseTag\$launcherPackageName"
+    $cachedBaselineDirectory = Get-LauncherBaselineCacheDirectory `
+        -RepositoryRoot $repoRoot `
+        -Baseline $launcherBaseline `
+        -Brand $brand
+    $cachedBaselinePackage = Join-Path $cachedBaselineDirectory $launcherPackageName
     Assert-LauncherPackage -PackagePath $cachedBaselinePackage -Baseline $launcherBaseline
     if (-not [string]::Equals($cachedBaselinePackage, $launcherPackagePath, [System.StringComparison]::OrdinalIgnoreCase)) {
         Copy-Item -LiteralPath $cachedBaselinePackage -Destination $launcherPackagePath -Force
@@ -2301,6 +2297,9 @@ $updateManifest["patch_supported"] = $patchSupported
 $launcherPackageInfo = [ordered]@{}
 $launcherPackageInfo["protocol_version"] = [int]$launcherBaseline.protocol_version
 $launcherPackageInfo["version"] = [string]$launcherBaseline.version
+$launcherPackageInfo["baseline_id"] = [string]$launcherBaseline.version
+$launcherPackageInfo["release_tag"] = $baselineReleaseTag
+$launcherPackageInfo["published_with_release"] = $launcherPublishedWithRelease
 $launcherPackageInfo["url"] = $launcherPackagePlaceholderUrl
 $launcherPackageInfo["github_url"] = $launcherPackageGithubUrl
 $launcherPackageInfo["gitee_url"] = $launcherPackageGiteeUrl

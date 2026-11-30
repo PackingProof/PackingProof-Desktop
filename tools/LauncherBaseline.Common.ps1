@@ -14,6 +14,7 @@ function Get-LauncherBaselineTag {
     }
     return "launcher-$ArtifactPrefix-v$normalizedVersion"
 }
+
 # 启动器指纹的输入：启动器自己的源码与清单，加上它链接的整个 UpdateCore 项目的 .cs，
 # 以及软件配置选择器。当前配置目录由 brand_profile_sha256 单独计算，避免把其它软件配置
 # 或软件配置模板误算进公开发行基线。
@@ -383,6 +384,64 @@ function Test-LauncherBaselineSourceUnchanged {
     return $true
 }
 
+function Test-LauncherBaselinePublished {
+    param(
+        [Parameter(Mandatory = $true)]$Baseline,
+        [Parameter(Mandatory = $true)]$Brand
+    )
+
+    $repositorySlug = [string]$Brand.RepositorySlug
+    $releaseTag = [string]$Baseline.release_tag
+    $packageFile = [string]$Baseline.package.file
+    $expectedSize = [long]$Baseline.package.size
+    if ([string]::IsNullOrWhiteSpace($repositorySlug) -or
+        [string]::IsNullOrWhiteSpace($releaseTag) -or
+        [string]::IsNullOrWhiteSpace($packageFile) -or
+        $expectedSize -le 0) {
+        return $false
+    }
+
+    foreach ($baseUrl in @("https://gitee.com", "https://github.com")) {
+        $url = "$baseUrl/$repositorySlug/releases/download/$releaseTag/$packageFile"
+        try {
+            $response = Invoke-WebRequest `
+                -Uri $url `
+                -Method Head `
+                -MaximumRedirection 5 `
+                -TimeoutSec 30 `
+                -UseBasicParsing
+            $contentLength = [string]$response.Headers["Content-Length"]
+            $contentLength = $contentLength.Trim().Trim('{', '}')
+            if ([int]$response.StatusCode -ge 200 -and
+                [int]$response.StatusCode -lt 300 -and
+                [long]$contentLength -eq $expectedSize) {
+                return $true
+            }
+        }
+        catch {
+            # 当前平台缺少该基线附件时继续检查另一个发布渠道。
+        }
+    }
+    return $false
+}
+
 function Get-LauncherPackageEntries {
     return @($script:LauncherPackageEntries)
+}
+
+function Get-LauncherBaselineCacheDirectory {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepositoryRoot,
+        [Parameter(Mandatory = $true)]$Baseline,
+        [Parameter(Mandatory = $true)]$Brand
+    )
+
+    $cacheRoot = if ($Brand.ProfileId -eq "packingproof") {
+        Join-Path $RepositoryRoot "package\launcher-baselines"
+    }
+    else {
+        Join-Path $RepositoryRoot ("package\launcher-baselines\" + $Brand.ArtifactPrefix)
+    }
+    $directoryName = "v$([string]$Baseline.version)"
+    return Join-Path $cacheRoot $directoryName
 }

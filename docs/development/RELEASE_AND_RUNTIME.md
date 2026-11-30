@@ -12,6 +12,7 @@
 - `Features.json` 的 `mobileApp=false` 是关闭当前软件手机 App 的正式配置；迁移期 `BrandMobileAppEnabled=false` 仍由旧界面读取，因此已有软件配置在能力切换完成前必须保持两处一致。关闭后移动端下载卡片、TestFlight 入口、手机版本检查和首次移动连接提示都会停用；Web 回放和电脑备份能力不受该开关影响。
 - 每个并行应用版本必须使用独立的 `BrandWebServerPort` 与 `BrandDiscoveryPort`。默认 PackingProof 保持 `5280/5281`；软件配置模板使用 `5380/5381`，避免多个应用版本并行运行时抢占 Web 端口和 UDP 发现端口。
 - 软件配置和 `BrandMetadata` 属于启动器逻辑指纹输入。修改软件名称、图标、更新渠道或相关启动器身份后，下一次正式发布必须先用目标版本运行 `tools\Publish-LauncherBaseline.ps1`，提交新的 `launcher-baseline.json` 与基线包，再创建匹配的组件标签。默认 PackingProof 使用 `launcher-vX.Y.Z`，独立软件配置使用 `launcher-<BrandArtifactPrefix>-vX.Y.Z`；旧基线不能覆盖新源码直接发布。
+- 启动器源码和逻辑输入没变时不要重建基线，也不要修改 `launcher-baseline.json`。发布前先运行 `pwsh -NoProfile -File tools\Publish-LauncherBaseline.ps1 -Version <下一应用版本> -CheckOnly`；退出码 0 表示可复用，2 表示必须重建。正式执行时使用 `-ReuseIfUnchanged`，脚本会按 `fingerprint_files` 比较当前工作树、基线标签和对应 LauncherPatch，并通过 GitHub/Gitee Release 的 HEAD 请求确认旧基线附件真实可下载。全部一致时直接复用旧基线及其已发布哈希，不重编 AOT；只有源码变化、或旧基线只存在本地而未实际发布时，才顺延到当前应用版本重新建立。
 - AppPatch 与 LauncherPatch 清单都带软件配置契约。手动脚本按清单选择用户数据目录和实例互斥量，并校验目标程序的 `ProductName`；跨应用版本补丁会被拒绝。
 
 ## 运行时与发布包布局

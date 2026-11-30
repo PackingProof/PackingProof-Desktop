@@ -288,6 +288,11 @@ public sealed class ReleasePackagingPolicyTests
             Path.Combine(repositoryRoot, "tools", "Publish-LauncherBaseline.ps1"),
             Encoding.UTF8);
 
+        Assert.Contains("[switch]$ReuseIfUnchanged", launcherBaselineScript, StringComparison.Ordinal);
+        Assert.Contains("[switch]$CheckOnly", launcherBaselineScript, StringComparison.Ordinal);
+        Assert.Contains("Launcher source fingerprint is unchanged.", launcherBaselineScript, StringComparison.Ordinal);
+        Assert.Contains("Reusing $existingTag", launcherBaselineScript, StringComparison.Ordinal);
+        Assert.Contains("Test-LauncherBaselinePublished", launcherBaselineScript, StringComparison.Ordinal);
         Assert.DoesNotContain("New-ManualUpdatePackage", publishScript);
         Assert.Contains("双击更新主程序.cmd", publishScript);
         Assert.Contains("apply_app_patch.ps1", publishScript);

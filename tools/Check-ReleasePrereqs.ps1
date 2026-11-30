@@ -162,7 +162,19 @@ else {
                 Write-Fail "组件标签 $launcherTag 之后启动器指纹文件又改过，需要重建基线并重打该标签"
             }
             else {
-                Write-Ok "启动器基线 $launcherTag 与当前逻辑输入一致"
+                  $baselineReleaseTag = [string]$launcherBaseline.release_tag
+                  if ([string]::Equals(
+                          $baselineReleaseTag,
+                          "v$projectVersion",
+                          [System.StringComparison]::OrdinalIgnoreCase)) {
+                      Write-Ok "启动器基线 $launcherTag 随当前版本首次发布"
+                  }
+                  elseif (Test-LauncherBaselinePublished -Baseline $launcherBaseline -Brand $brand) {
+                      Write-Ok "启动器基线 $launcherTag 已在远端发布，可直接复用"
+                  }
+                  else {
+                      Write-Fail "启动器基线 $launcherTag 只存在本地；$(($launcherBaseline.release_tag)) 的 LauncherPatch 在 GitHub/Gitee 均不可下载，必须顺延到当前版本重建"
+                  }
             }
         }
     }
