@@ -2,7 +2,9 @@ using ExpressPackingMonitoring.Logging;
 using ExpressPackingMonitoring.Data;
 using ExpressPackingMonitoring.Localization;
 using ExpressPackingMonitoring.Services;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using LibVLCSharp.Shared;
 
@@ -22,6 +24,57 @@ public partial class PlaybackWindow
 {
     /// <summary>首帧就绪前的兜底时长：某些格式可能不发 Vout/Paused，别把播放卡住。</summary>
     private static readonly TimeSpan FirstFrameFallback = TimeSpan.FromSeconds(1.5);
+    private const int WmEnterSizeMove = 0x0231;
+    private const uint MonitorDefaultToNearest = 2;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(
+        IntPtr hwnd,
+        uint flags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(
+        IntPtr monitor,
+        ref MonitorInfo monitorInfo);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(
+        IntPtr hwnd,
+        out NativeRect rect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(
+        IntPtr hwnd,
+        IntPtr insertAfter,
+        int x,
+        int y,
+        int width,
+        int height,
+        uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public NativeRect Monitor;
+        public NativeRect WorkArea;
+        public uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
 
     private bool _pendingStartUnpause;
     private DispatcherTimer? _startUnpauseFallback;
@@ -29,6 +82,7 @@ public partial class PlaybackWindow
     private int _fittedVideoHeight;
     private bool _initialWindowFitDone;
     private bool _initialWindowFitRequested;
+    private bool _userChangedInitialWindowGeometry;
     private bool _playbackShutdownStarted;
     /// <summary>当前这段录像的显示尺寸是否已经由解析得到（用来决定还要不要用播放器报的尺寸兜底）。</summary>
     private bool _currentVideoSizeKnown;
@@ -508,8 +562,8 @@ public partial class PlaybackWindow
     }
 
     /// <summary>
-    /// 在窗口**显示之前**按"列表第一条能播的录像"把尺寸定好：调用方 await 完这个方法再 Show()，
-    /// 这样用户看到的就是最终尺寸，不会先看到默认大小再跳一下（现场反馈"应该开窗就调好"）。
+    /// 在窗口显示后按"列表第一条能播的录像"把尺寸定好。探测放在后台，
+    /// 不阻塞开窗和重复点击；结果回来后若窗口仍在显示则平滑校正一次。
     ///
     /// 列表按开始时间倒序，第一条就是最新那条；缺文件/已归档的跳过，取前几条里第一条能在本机播的。
     /// 顺带把 libvlc 初始化掉，之后点播放不用再等它。
@@ -529,10 +583,18 @@ public partial class PlaybackWindow
                 return;
             }
 
-            if (ApplyWindowFit(size.Value.Width, size.Value.Height))
+            bool canApplyInitialFit =
+                !_userChangedInitialWindowGeometry
+                && !_currentVideoSizeKnown
+                && WindowState == WindowState.Normal
+                && VideoList.SelectedItem == null;
+            if (canApplyInitialFit)
             {
-                _fittedVideoWidth = size.Value.Width;
-                _fittedVideoHeight = size.Value.Height;
+                if (ApplyWindowFit(size.Value.Width, size.Value.Height))
+                {
+                    _fittedVideoWidth = size.Value.Width;
+                    _fittedVideoHeight = size.Value.Height;
+                }
             }
 
             // 开窗时算的就是列表第一条，用户接着点它时不用再解析一次。
@@ -545,6 +607,20 @@ public partial class PlaybackWindow
             _initialWindowFitRequested = false;
             RuntimeLog.Warn("Playback", $"读取录像分辨率失败（窗口尺寸保持默认）：{ex.Message}");
         }
+    }
+
+    private IntPtr PlaybackWindow_WndProc(
+        IntPtr hwnd,
+        int message,
+        IntPtr wParam,
+        IntPtr lParam,
+        ref bool handled)
+    {
+        if (message == WmEnterSizeMove
+            && _initialWindowFitRequested
+            && !_initialWindowFitDone)
+            _userChangedInitialWindowGeometry = true;
+        return IntPtr.Zero;
     }
 
     /// <summary>后台线程：查最新几条录像 → 取第一条能在本机播的 → 解析出分辨率。</summary>
@@ -596,12 +672,13 @@ public partial class PlaybackWindow
         if (PlaybackMediaSource.IsUncPath(path))
             return null;
 
+        LibVLC? probeVlc = null;
         try
         {
             Core.Initialize();
-            LibVLC? libVlc = _libVLC ??= PlaybackLibVlc.Create();
+            probeVlc = PlaybackLibVlc.Create();
 
-            using PlaybackMediaSource source = PlaybackMediaSource.Create(libVlc, path);
+            using PlaybackMediaSource source = PlaybackMediaSource.Create(probeVlc, path);
             Media media = source.Media;
             MediaParsedStatus status = media.Parse(MediaParseOptions.ParseLocal, timeout: 2000)
                 .GetAwaiter()
@@ -623,6 +700,17 @@ public partial class PlaybackWindow
         catch
         {
             // 远端文件可能在探测期间断开；尺寸探测失败不应影响后续起播错误处理。
+        }
+        finally
+        {
+            try
+            {
+                probeVlc?.Dispose();
+            }
+            catch
+            {
+                // 探测实例释放失败不能影响播放器主实例。
+            }
         }
 
         return null;
@@ -670,6 +758,7 @@ public partial class PlaybackWindow
         double chromeHeight = Math.Max(0, ActualHeight - PlayerView.ActualHeight);
         // 以高度为主：保持当前/默认高度，宽度按录像宽高比推出来。
         double preferredHeight = ActualHeight > 0 ? ActualHeight : Height;
+        (double Width, double Height) workArea = GetCurrentMonitorWorkAreaSize();
 
         PlaybackWindowSize? size = PlaybackWindowFitPolicy.Calculate(
             videoWidth,
@@ -677,8 +766,8 @@ public partial class PlaybackWindow
             chromeWidth,
             chromeHeight,
             preferredHeight,
-            SystemParameters.WorkArea.Width,
-            SystemParameters.WorkArea.Height,
+            workArea.Width,
+            workArea.Height,
             MinWidth,
             MinHeight);
         if (size is null)
@@ -686,6 +775,111 @@ public partial class PlaybackWindow
 
         Width = size.Value.Width;
         Height = size.Value.Height;
+        if (WindowState == WindowState.Normal)
+            ClampWindowToCurrentMonitor(size.Value.Width, size.Value.Height);
         return true;
+    }
+
+    private (double Width, double Height) GetCurrentMonitorWorkAreaSize()
+    {
+        IntPtr handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero)
+            return (SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height);
+
+        IntPtr monitor = MonitorFromWindow(handle, MonitorDefaultToNearest);
+        var info = new MonitorInfo
+        {
+            Size = Marshal.SizeOf<MonitorInfo>()
+        };
+        if (monitor == IntPtr.Zero
+            || !GetMonitorInfo(monitor, ref info))
+        {
+            return (SystemParameters.WorkArea.Width, SystemParameters.WorkArea.Height);
+        }
+
+        DpiScale dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1;
+        double scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1;
+        return (
+            Math.Max(0, info.WorkArea.Right - info.WorkArea.Left) / scaleX,
+            Math.Max(0, info.WorkArea.Bottom - info.WorkArea.Top) / scaleY);
+    }
+
+    private void ClampWindowToCurrentMonitor(
+        double widthDip,
+        double heightDip)
+    {
+        IntPtr handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero
+            || !GetWindowRect(handle, out NativeRect windowRect))
+        {
+            return;
+        }
+
+        IntPtr monitor = MonitorFromWindow(handle, MonitorDefaultToNearest);
+        var info = new MonitorInfo
+        {
+            Size = Marshal.SizeOf<MonitorInfo>()
+        };
+        if (monitor == IntPtr.Zero
+            || !GetMonitorInfo(monitor, ref info))
+        {
+            return;
+        }
+
+        DpiScale dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        int width = Math.Max(
+            1,
+            (int)Math.Round(widthDip * (dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1)));
+        int height = Math.Max(
+            1,
+            (int)Math.Round(heightDip * (dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1)));
+        var workArea = new Rect(
+            info.WorkArea.Left,
+            info.WorkArea.Top,
+            Math.Max(0, info.WorkArea.Right - info.WorkArea.Left),
+            Math.Max(0, info.WorkArea.Bottom - info.WorkArea.Top));
+        Point position = ClampWindowPositionToWorkArea(
+            windowRect.Left,
+            windowRect.Top,
+            width,
+            height,
+            workArea);
+        int targetLeft = (int)Math.Round(position.X);
+        int targetTop = (int)Math.Round(position.Y);
+        if (targetLeft == windowRect.Left && targetTop == windowRect.Top)
+            return;
+
+        bool moved = SetWindowPos(
+            handle,
+            IntPtr.Zero,
+            targetLeft,
+            targetTop,
+            0,
+            0,
+            SwpNoSize | SwpNoZOrder | SwpNoActivate);
+        if (!moved)
+        {
+            RuntimeLog.Warn(
+                "Playback",
+                $"回放窗口位置校正失败 left={targetLeft}, top={targetTop}");
+        }
+    }
+
+    internal static Point ClampWindowPositionToWorkArea(
+        double left,
+        double top,
+        double width,
+        double height,
+        Rect workArea)
+    {
+        if (workArea.IsEmpty)
+            return new Point(left, top);
+
+        double maxLeft = Math.Max(workArea.Left, workArea.Right - width);
+        double maxTop = Math.Max(workArea.Top, workArea.Bottom - height);
+        return new Point(
+            Math.Clamp(left, workArea.Left, maxLeft),
+            Math.Clamp(top, workArea.Top, maxTop));
     }
 }

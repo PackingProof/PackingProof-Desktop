@@ -2202,11 +2202,178 @@ public sealed class DeploymentStartupTests
         Assert.Contains("new PlaybackWindow(", playbackMethod, StringComparison.Ordinal);
         Assert.Contains("folderPath,", playbackMethod, StringComparison.Ordinal);
         Assert.Contains("_db,", playbackMethod, StringComparison.Ordinal);
+        Assert.Contains(
+            "ResolvePlaybackStoragePath()",
+            playbackMethod,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "ResolveBestStoragePath()",
+            playbackMethod,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "CreateVideoImportService(folderPath)",
+            playbackMethod,
+            StringComparison.Ordinal);
+        int assignWindow = playbackMethod.IndexOf(
+            "_playbackWindow = playbackWindow;",
+            StringComparison.Ordinal);
+        int showWindow = playbackMethod.IndexOf(
+            "playbackWindow.Show();",
+            StringComparison.Ordinal);
+        int finalizeStorage = playbackMethod.IndexOf(
+            "_ = FinalizePlaybackStorageAsync(playbackWindow, folderPath);",
+            StringComparison.Ordinal);
+        Assert.True(assignWindow >= 0);
+        Assert.True(showWindow > assignWindow);
+        Assert.True(finalizeStorage > showWindow);
+        Assert.DoesNotContain(
+            "PreparePlaybackWindowAsync",
+            playbackMethod,
+            StringComparison.Ordinal);
+        string playbackWindowSource = ReadRepositoryFile(
+            "src", "ExpressPackingMonitoring",
+            "UI",
+            "PlaybackWindow.xaml.cs");
+        int loadedStart = playbackWindowSource.IndexOf(
+            "private void PlaybackWindow_Loaded",
+            StringComparison.Ordinal);
+        int loadedEnd = playbackWindowSource.IndexOf(
+            "/// <summary>重新打开回放",
+            loadedStart,
+            StringComparison.Ordinal);
+        string loadedMethod = playbackWindowSource[loadedStart..loadedEnd];
+        Assert.Contains(
+            "_ = PrepareAfterShownAsync();",
+            loadedMethod,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "await PrepareInitialWindowSizeAsync();",
+            playbackWindowSource,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "_ = EnsurePlayerReadyAsync();",
+            playbackWindowSource,
+            StringComparison.Ordinal);
         Assert.DoesNotContain("OpenBoundHost();", playbackMethod, StringComparison.Ordinal);
         Assert.Contains(
-            "RecordingWorkstationCachePolicy.GetConfiguredLocation(Config)",
+            "RecordingWorkstationCachePolicy.GetConfiguredLocation(config)",
             recordingSource,
             StringComparison.Ordinal);
+        int finalizeStart = mainSource.IndexOf(
+            "private async Task FinalizePlaybackStorageAsync",
+            StringComparison.Ordinal);
+        int resolveStart = mainSource.IndexOf(
+            "internal static string ResolvePlaybackStoragePath",
+            StringComparison.Ordinal);
+        int webClipStart = mainSource.IndexOf(
+            "private async Task<string> BuildWebClipUrlAsync",
+            finalizeStart,
+            StringComparison.Ordinal);
+        Assert.True(resolveStart >= 0);
+        Assert.True(finalizeStart >= 0);
+        Assert.True(webClipStart > finalizeStart);
+        Assert.True(finalizeStart > resolveStart);
+        string quickResolve = mainSource[resolveStart..finalizeStart];
+        Assert.DoesNotContain(
+            "StorageLocationResolver",
+            quickResolve,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            "DriveInfo",
+            quickResolve,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "await Task.Run(() =>",
+            mainSource[finalizeStart..webClipStart],
+            StringComparison.Ordinal);
+        string finalizeMethod = mainSource[finalizeStart..webClipStart];
+        Assert.Contains(
+            "AppConfig storageConfig = CapturePlaybackStorageConfig();",
+            finalizeMethod,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "ResolveBestStoragePlan(",
+            finalizeMethod,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "storageConfig,",
+            finalizeMethod,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "CreateVideoImportService(",
+            finalizeMethod,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "storageConfig);",
+            finalizeMethod,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PlaybackStorageQuickSelectionSkipsConfiguredNetworkTargets()
+    {
+        string root = Path.Combine(
+            Path.GetTempPath(),
+            "packingproof-playback-path-" + Guid.NewGuid().ToString("N"));
+        string expected = Path.Combine(root, "local-2");
+        var config = new AppConfig
+        {
+            StorageLocations =
+            [
+                new StorageLocation
+                {
+                    Path = @"\\server\backup",
+                    Priority = 0
+                },
+                new StorageLocation
+                {
+                    Path = Path.Combine(root, "local-1"),
+                    Priority = 1,
+                    IsBackupTarget = true
+                },
+                new StorageLocation
+                {
+                    Path = expected,
+                    Priority = 2
+                }
+            ]
+        };
+
+        string selected = MainViewModel.ResolvePlaybackStoragePath(
+            config,
+            isRecordingWorkstation: false);
+
+        Assert.Equal(expected, selected);
+    }
+
+    [Fact]
+    public void RecordingWorkstationPlaybackUsesConfiguredCacheRootWithoutProbe()
+    {
+        string expected = Path.Combine(
+            Path.GetTempPath(),
+            "packingproof-workstation-cache-" + Guid.NewGuid().ToString("N"));
+        var config = new AppConfig
+        {
+            StorageLocations =
+            [
+                new StorageLocation
+                {
+                    Path = expected,
+                    Priority = 4
+                },
+                new StorageLocation
+                {
+                    Path = Path.Combine(Path.GetTempPath(), "unused-cache"),
+                    Priority = 9
+                }
+            ]
+        };
+
+        Assert.Equal(
+            expected,
+            MainViewModel.ResolvePlaybackStoragePath(
+                config,
+                isRecordingWorkstation: true));
     }
 
     [Fact]
@@ -2221,6 +2388,20 @@ public sealed class DeploymentStartupTests
         Assert.Contains("new PlaybackWindow(", source, StringComparison.Ordinal);
         Assert.Contains("_host.StoragePath", source, StringComparison.Ordinal);
         Assert.Contains("saveImportFolder:", source, StringComparison.Ordinal);
+        Assert.Contains(
+            "_playbackWindow is { } existingPlayback",
+            source,
+            StringComparison.Ordinal);
+        Assert.Contains("existingPlayback.Activate();", source, StringComparison.Ordinal);
+        Assert.Contains(
+            "if (ReferenceEquals(_playbackWindow, playbackWindow))",
+            source,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "RuntimeLog.Error(\"Playback\", \"打开备份主机回放窗口失败\", ex);",
+            source,
+            StringComparison.Ordinal);
+        Assert.Contains("existingPlayback.Close();", source, StringComparison.Ordinal);
     }
 
     [Fact]

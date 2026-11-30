@@ -16,6 +16,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -53,7 +54,7 @@ namespace ExpressPackingMonitoring.UI
 
     public partial class PlaybackWindow : Window
     {
-        private readonly string _folderPath;
+        private string _folderPath;
         private readonly string _computerName;
         /// <summary>设备号→主机当前分配的昵称。记录里存的是写入当时的名字，改名后要靠它归并。</summary>
         private readonly IReadOnlyDictionary<string, string>? _currentSourceDeviceNames;
@@ -67,7 +68,7 @@ namespace ExpressPackingMonitoring.UI
         /// <summary>当前工位能不能删除录像（纯查看端不给这个入口）。</summary>
         private readonly bool _canDeleteRecords;
         private bool _excludeUnavailableRecords;
-        private readonly VideoFolderImportService? _videoImportService;
+        private VideoFolderImportService? _videoImportService;
         private readonly Action<string>? _saveImportFolder;
         private readonly Action? _videosImported;
         private readonly Func<
@@ -226,6 +227,11 @@ namespace ExpressPackingMonitoring.UI
                 new ScrollChangedEventHandler((_, _) => UpdateStickyDateHeader()),
                 handledEventsToo: true);
             VideoList.SizeChanged += (_, _) => UpdateStickyDateHeader();
+            SourceInitialized += (_, _) =>
+            {
+                if (PresentationSource.FromVisual(this) is HwndSource source)
+                    source.AddHook(PlaybackWindow_WndProc);
+            };
             UpdateExportOrderNumbersButtonState();
             _ = LoadSourceFilterOptionsAsync();
             UpdateLocateButtonState();
@@ -488,6 +494,8 @@ namespace ExpressPackingMonitoring.UI
             Dispatcher.BeginInvoke(action);
         }
 
+        private string _persistentPlaybackWarning = "";
+
         /// <summary>复制类操作的轻提示，2 秒后自动收起，不打断当前操作。</summary>
         private void ShowPlaybackToast(string message)
         {
@@ -504,6 +512,28 @@ namespace ExpressPackingMonitoring.UI
         private void PlaybackToastTimer_Tick(object? sender, EventArgs e)
         {
             _toastTimer?.Stop();
+            if (!string.IsNullOrWhiteSpace(_persistentPlaybackWarning))
+            {
+                PlaybackToastText.Text = _persistentPlaybackWarning;
+                PlaybackToast.Visibility = Visibility.Visible;
+                return;
+            }
+            PlaybackToast.Visibility = Visibility.Collapsed;
+        }
+
+        private void ShowPersistentPlaybackWarning(string message)
+        {
+            _persistentPlaybackWarning = message;
+            _toastTimer?.Stop();
+            PlaybackToastText.Text = message;
+            PlaybackToast.Visibility = Visibility.Visible;
+        }
+
+        private void ClearPersistentPlaybackWarning()
+        {
+            if (string.IsNullOrWhiteSpace(_persistentPlaybackWarning))
+                return;
+            _persistentPlaybackWarning = "";
             PlaybackToast.Visibility = Visibility.Collapsed;
         }
 
@@ -608,13 +638,79 @@ namespace ExpressPackingMonitoring.UI
                 result.Failed > 0 ? AppDialogSeverity.Warning : AppDialogSeverity.Information);
         }
 
+        internal void ApplyPlaybackStorageContext(
+            string folderPath,
+            VideoFolderImportService? importService,
+            bool storageUnavailable = false,
+            bool importUnavailable = false)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(() =>
+                    ApplyPlaybackStorageContext(
+                        folderPath,
+                        importService,
+                        storageUnavailable,
+                        importUnavailable));
+                return;
+            }
+            if (_isClosing)
+                return;
+
+            string normalized = string.IsNullOrWhiteSpace(folderPath)
+                ? _folderPath
+                : folderPath;
+            bool folderChanged = !string.Equals(
+                _folderPath,
+                normalized,
+                StringComparison.OrdinalIgnoreCase);
+            _folderPath = normalized;
+            _videoImportService = importService;
+            UpdateMediaKindButtons();
+            if (storageUnavailable)
+            {
+                ShowPersistentPlaybackWarning(
+                    AppLanguage.Get("录像存储位置暂不可用，请检查磁盘或网络连接"));
+            }
+            else if (importUnavailable)
+            {
+                ShowPersistentPlaybackWarning(
+                    AppLanguage.Get("录像导入暂不可用，仍可查看已有记录"));
+            }
+            else
+            {
+                ClearPersistentPlaybackWarning();
+            }
+
+            // 有数据库时列表使用记录里的绝对路径；只有纯文件系统回退需要按新根重载。
+            if (folderChanged && _db == null)
+                RequestVideoLoad(1);
+        }
+
         private void PlaybackWindow_Loaded(object sender, RoutedEventArgs e)
         {
             ApplyDatePickerLimits();
             RequestVideoLoad();
-            // 提前把播放器（和 libvlc 实例）准备好：一是开窗时就能解析列表第一条录像的分辨率、
-            // 把窗口调到没有黑边；二是首次点播放不用再等初始化。
-            _ = EnsurePlayerReadyAsync();
+            _ = PrepareAfterShownAsync();
+        }
+
+        private async Task PrepareAfterShownAsync()
+        {
+            try
+            {
+                await PrepareInitialWindowSizeAsync();
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Warn(
+                    "Playback",
+                    $"回放窗口后台准备失败：{ex.Message}");
+            }
+            finally
+            {
+                if (!_isClosing)
+                    _ = EnsurePlayerReadyAsync();
+            }
         }
 
         /// <summary>重新打开回放或本机新录像定稿后，回到第一页显示最新记录。</summary>

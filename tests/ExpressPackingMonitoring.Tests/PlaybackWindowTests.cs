@@ -5,6 +5,7 @@ using ExpressPackingMonitoring.Services;
 using ExpressPackingMonitoring.UI;
 using System.Globalization;
 using System.Reflection;
+using System.Windows;
 using Xunit;
 
 namespace ExpressPackingMonitoring.Tests;
@@ -114,6 +115,106 @@ public sealed class PlaybackWindowTests
             "Dispatcher.BeginInvoke(new Action(Close), DispatcherPriority.Background);",
             playbackSource,
             StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void InitialVideoProbeOwnsAndDisposesItsOwnLibVlcInstance()
+    {
+        string source = File.ReadAllText(FindRepositoryFile(
+            "src",
+            "ExpressPackingMonitoring",
+            "UI",
+            "PlaybackWindow.Playback.cs"));
+        int probeStart = source.IndexOf(
+            "private (int Width, int Height)? ProbeVideoSize",
+            StringComparison.Ordinal);
+        int probeEnd = source.IndexOf(
+            "private async Task<bool> FitWindowToVideoBeforePlaybackAsync",
+            probeStart,
+            StringComparison.Ordinal);
+
+        Assert.True(probeStart >= 0);
+        Assert.True(probeEnd > probeStart);
+        string probe = source[probeStart..probeEnd];
+        Assert.Contains("probeVlc = PlaybackLibVlc.Create();", probe,
+            StringComparison.Ordinal);
+        Assert.Contains("probeVlc?.Dispose();", probe, StringComparison.Ordinal);
+        Assert.DoesNotContain("_libVLC ??=", probe, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DelayedInitialFitDoesNotOverrideUserInteraction()
+    {
+        string playbackSource = File.ReadAllText(FindRepositoryFile(
+            "src",
+            "ExpressPackingMonitoring",
+            "UI",
+            "PlaybackWindow.Playback.cs"));
+        string windowSource = File.ReadAllText(FindRepositoryFile(
+            "src",
+            "ExpressPackingMonitoring",
+            "UI",
+            "PlaybackWindow.xaml.cs"));
+
+        Assert.Contains("_userChangedInitialWindowGeometry", playbackSource,
+            StringComparison.Ordinal);
+        Assert.Contains("!_currentVideoSizeKnown", playbackSource,
+            StringComparison.Ordinal);
+        Assert.Contains("VideoList.SelectedItem == null", playbackSource,
+            StringComparison.Ordinal);
+        Assert.Contains("source.AddHook(PlaybackWindow_WndProc);", windowSource,
+            StringComparison.Ordinal);
+        Assert.Contains("message == WmEnterSizeMove", playbackSource,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StorageFailureRemainsVisibleDuringOtherToastMessages()
+    {
+        string source = File.ReadAllText(FindRepositoryFile(
+            "src",
+            "ExpressPackingMonitoring",
+            "UI",
+            "PlaybackWindow.xaml.cs"));
+        string xaml = File.ReadAllText(FindRepositoryFile(
+            "src",
+            "ExpressPackingMonitoring",
+            "UI",
+            "PlaybackWindow.xaml"));
+
+        Assert.Contains("_persistentPlaybackWarning", source,
+            StringComparison.Ordinal);
+        Assert.Contains("ShowPersistentPlaybackWarning(", source,
+            StringComparison.Ordinal);
+        Assert.Contains("PlaybackToastText.Text = _persistentPlaybackWarning;", source,
+            StringComparison.Ordinal);
+        Assert.Contains("ClearPersistentPlaybackWarning();", source,
+            StringComparison.Ordinal);
+        Assert.Contains("IsHitTestVisible=\"False\"", xaml,
+            StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(-100, -50, 1366, 768, 0, 0)]
+    [InlineData(500, 400, 1366, 768, 0, 0)]
+    [InlineData(20, 10, 800, 500, 20, 10)]
+    public void WindowFitClampsPositionToVisibleWorkArea(
+        double left,
+        double top,
+        double width,
+        double height,
+        double expectedLeft,
+        double expectedTop)
+    {
+        Point position = PlaybackWindow.ClampWindowPositionToWorkArea(
+            left,
+            top,
+            width,
+            height,
+            new Rect(0, 0, 1366, 768));
+
+        Assert.Equal(expectedLeft, position.X);
+        Assert.Equal(expectedTop, position.Y);
     }
 
     [Fact]

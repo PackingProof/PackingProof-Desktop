@@ -404,50 +404,97 @@ public partial class PrintWorkstationWindow : Window
 
     private void OpenPlayback_Click(object sender, RoutedEventArgs e)
     {
-        if (_playbackWindow is { IsLoaded: true })
+        if (_playbackWindow is { } existingPlayback)
         {
-            _playbackWindow.Activate();
+            try
+            {
+                if (existingPlayback.WindowState == WindowState.Minimized)
+                    existingPlayback.WindowState = WindowState.Normal;
+                existingPlayback.Activate();
+            }
+            catch (Exception ex)
+            {
+                if (ReferenceEquals(_playbackWindow, existingPlayback))
+                    _playbackWindow = null;
+                try
+                {
+                    existingPlayback.Close();
+                }
+                catch
+                {
+                    // 激活失败的窗口可能已失去完整句柄，继续显示原始错误。
+                }
+                RuntimeLog.Warn("Playback", $"激活备份主机回放窗口失败：{ex.Message}");
+                ShowToast(
+                    AppLanguage.Format("打开回放失败：{0}", ex.Message),
+                    ToastSeverity.Error);
+            }
             return;
         }
 
-        VideoFolderImportService? importService = _host.HasDatabase && !string.IsNullOrWhiteSpace(_host.StoragePath)
-            ? new VideoFolderImportService(
-                _host.Database,
-                [_host.StoragePath],
-                _config.NodeId,
-                _config.NodeName)
-            : null;
-        _playbackWindow = new PlaybackWindow(
-            _host.StoragePath,
-            _host.Database,
-            showDeletedVideos: true,
-            importService,
-            lastImportFolder: _config.LastVideoImportFolder,
-            saveImportFolder: path =>
-            {
-                _config.LastVideoImportFolder = path;
-                WorkstationConfigStore.TryUpdate(
-                    config => config.LastVideoImportFolder = path,
-                    out _,
-                    out _);
-            },
-            localComputerName: _config.NodeName,
-            currentSourceDeviceNames: _host.GetCurrentRecordingDeviceNames(),
-            removedSourceDeviceIdsProvider: _host.GetRemovedRecordingDeviceIds,
-            // 打包工位自己就是备份主机（会写录像数据），可以删除回放里的录像。
-            canDeleteRecords: DeploymentCapabilities
-                .ForPreset(DeploymentPresets.MobileBackupHost)
-                .CanDeleteRecordings,
-            deletePhotoHandler: DeletePhotoAsync,
-            deleteRecordingHandler: DeleteRecordingPackageAsync,
-            webClipUrlProvider: BuildLocalWebClipUrlAsync,
-            validatedEncoders: _config.ValidatedEncodersCache,
-            photoStore: _host.PhotoStore)
+        PlaybackWindow? createdPlayback = null;
+        try
         {
-            Owner = this
-        };
-        _playbackWindow.Closed += (_, _) => _playbackWindow = null;
-        _playbackWindow.Show();
+            VideoFolderImportService? importService = _host.HasDatabase && !string.IsNullOrWhiteSpace(_host.StoragePath)
+                ? new VideoFolderImportService(
+                    _host.Database,
+                    [_host.StoragePath],
+                    _config.NodeId,
+                    _config.NodeName)
+                : null;
+            PlaybackWindow playbackWindow = createdPlayback = new PlaybackWindow(
+                _host.StoragePath,
+                _host.Database,
+                showDeletedVideos: true,
+                importService,
+                lastImportFolder: _config.LastVideoImportFolder,
+                saveImportFolder: path =>
+                {
+                    _config.LastVideoImportFolder = path;
+                    WorkstationConfigStore.TryUpdate(
+                        config => config.LastVideoImportFolder = path,
+                        out _,
+                        out _);
+                },
+                localComputerName: _config.NodeName,
+                currentSourceDeviceNames: _host.GetCurrentRecordingDeviceNames(),
+                removedSourceDeviceIdsProvider: _host.GetRemovedRecordingDeviceIds,
+                // 打包工位自己就是备份主机（会写录像数据），可以删除回放里的录像。
+                canDeleteRecords: DeploymentCapabilities
+                    .ForPreset(DeploymentPresets.MobileBackupHost)
+                    .CanDeleteRecordings,
+                deletePhotoHandler: DeletePhotoAsync,
+                deleteRecordingHandler: DeleteRecordingPackageAsync,
+                webClipUrlProvider: BuildLocalWebClipUrlAsync,
+                validatedEncoders: _config.ValidatedEncodersCache,
+                photoStore: _host.PhotoStore)
+            {
+                Owner = this
+            };
+            _playbackWindow = playbackWindow;
+            playbackWindow.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_playbackWindow, playbackWindow))
+                    _playbackWindow = null;
+            };
+            playbackWindow.Show();
+        }
+        catch (Exception ex)
+        {
+            _playbackWindow = null;
+            try
+            {
+                createdPlayback?.Close();
+            }
+            catch
+            {
+                // Show 失败后的窗口可能没有完整句柄，清理失败不能覆盖原始错误。
+            }
+            RuntimeLog.Error("Playback", "打开备份主机回放窗口失败", ex);
+            ShowToast(
+                AppLanguage.Format("打开回放失败：{0}", ex.Message),
+                ToastSeverity.Error);
+        }
     }
 
     private Task<RecordingDeleteResult> DeleteRecordingPackageAsync(

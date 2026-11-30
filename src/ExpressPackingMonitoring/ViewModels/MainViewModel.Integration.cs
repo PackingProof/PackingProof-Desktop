@@ -353,16 +353,22 @@ namespace ExpressPackingMonitoring.ViewModels
             });
         }
 
-        private VideoFolderImportService CreateVideoImportService(string activeFolderPath)
+        private VideoFolderImportService CreateVideoImportService(
+            string activeFolderPath) =>
+            CreateVideoImportService(activeFolderPath, Config);
+
+        private VideoFolderImportService CreateVideoImportService(
+            string activeFolderPath,
+            AppConfig config)
         {
-            string preset = DeploymentPresets.Normalize(Config.DeploymentPreset);
+            string preset = DeploymentPresets.Normalize(config.DeploymentPreset);
             if (preset is not (DeploymentPresets.RecordingHost or DeploymentPresets.RecordingWorkstation)
                 || _db == null)
                 return null;
 
             IEnumerable<string> managedRoots = preset == DeploymentPresets.RecordingWorkstation
                 ? [activeFolderPath]
-                : Config.StorageLocations
+                : config.StorageLocations
                     .Where(location => StorageVolumeInfo.IsConfirmedLocal(location.Path))
                     .Select(location =>
                     {
@@ -372,8 +378,8 @@ namespace ExpressPackingMonitoring.ViewModels
             return new VideoFolderImportService(
                 _db,
                 managedRoots,
-                Config.NodeId,
-                Config.NodeName);
+                config.NodeId,
+                config.NodeName);
         }
 
         private BackupDeviceEnrollmentApprovalDecision ApproveBackupDeviceEnrollment(

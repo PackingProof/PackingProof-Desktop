@@ -113,7 +113,7 @@ public sealed class LibVlcPackagingTests
         Assert.Contains("IsUncPath", source, StringComparison.Ordinal);
         Assert.Contains("PlaybackMediaSource.Create(", playback, StringComparison.Ordinal);
         Assert.Contains("playbackPath);", playback, StringComparison.Ordinal);
-        Assert.Contains("PlaybackMediaSource.Create(libVlc, path)", probe, StringComparison.Ordinal);
+        Assert.Contains("PlaybackMediaSource.Create(probeVlc, path)", probe, StringComparison.Ordinal);
         Assert.DoesNotContain("new Media(_libVLC!, new Uri(playbackPath))", playback, StringComparison.Ordinal);
     }
 

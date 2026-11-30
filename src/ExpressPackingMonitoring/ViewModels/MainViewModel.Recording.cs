@@ -460,17 +460,26 @@ namespace ExpressPackingMonitoring.ViewModels
         }
 
         private RecordingStoragePlan ResolveBestStoragePlan(bool allowDefaultFallback = true)
+            => ResolveBestStoragePlan(
+                Config,
+                IsRecordingWorkstation,
+                allowDefaultFallback);
+
+        private static RecordingStoragePlan ResolveBestStoragePlan(
+            AppConfig config,
+            bool isRecordingWorkstation,
+            bool allowDefaultFallback = true)
         {
-            if (IsRecordingWorkstation)
+            if (isRecordingWorkstation)
             {
                 StorageLocation location =
-                    RecordingWorkstationCachePolicy.GetConfiguredLocation(Config)
+                    RecordingWorkstationCachePolicy.GetConfiguredLocation(config)
                     ?? throw new IOException(
                         AppLanguage.Get("尚未设置本地缓存位置"));
                 string resolved = StorageLocationResolver.Resolve(location);
                 return new RecordingStoragePlan(resolved, "", false);
             }
-            return StorageLocationResolver.ResolveRecordingPlan(Config, allowDefaultFallback);
+            return StorageLocationResolver.ResolveRecordingPlan(config, allowDefaultFallback);
         }
 
         private StorageLocationEvaluation TryEvaluateStorageLocation(StorageLocation loc)

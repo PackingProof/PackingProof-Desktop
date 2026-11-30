@@ -65,38 +65,37 @@ namespace ExpressPackingMonitoring.ViewModels
         internal Task PlayRecentRecordingAsync(long videoRecordId) =>
             OpenPlaybackWindowAsync(videoRecordId);
 
-        private async Task OpenPlaybackWindowAsync(long requestedVideoRecordId = 0)
+        private Task OpenPlaybackWindowAsync(long requestedVideoRecordId = 0)
         {
             if (_playbackWindow is { } existingPlayback)
             {
                 if (requestedVideoRecordId > 0)
                     existingPlayback.RequestPlayRecord(requestedVideoRecordId);
-                existingPlayback.RefreshLatestVideos();
+                else
+                    existingPlayback.RefreshLatestVideos();
                 ActivateExistingWindow(existingPlayback);
-                return;
+                return Task.CompletedTask;
             }
 
             string folderPath;
             try
             {
-                folderPath = ResolveBestStoragePath();
-                if (!Directory.Exists(folderPath)) Directory.CreateDirectory(folderPath);
+                folderPath = ResolvePlaybackStoragePath();
             }
             catch (Exception ex)
             {
                 AppDialog.Error(null, $"无法访问存储路径：{ex.Message}", "存储错误");
-                return;
+                return Task.CompletedTask;
             }
 
             try
             {
-                VideoFolderImportService importService = CreateVideoImportService(folderPath);
                 WebServerMode webServerMode = WebServerModePolicy.Resolve(Config.DeploymentPreset);
                 var playbackWindow = new PlaybackWindow(
                     folderPath,
                     _db,
                     Config.ShowDeletedVideos,
-                    importService,
+                    videoImportService: null,
                     Config.LastVideoImportFolder,
                     saveImportFolder: path =>
                     {
@@ -136,8 +135,6 @@ namespace ExpressPackingMonitoring.ViewModels
                         : null);
                 if (requestedVideoRecordId > 0)
                     playbackWindow.RequestPlayRecord(requestedVideoRecordId);
-                // 先按最新那条录像把窗口尺寸定好，再显示：否则用户会先看到默认大小再跳一下。
-                await playbackWindow.PrepareInitialWindowSizeAsync();
                 _playbackWindow = playbackWindow;
                 playbackWindow.Closed += (_, _) =>
                 {
@@ -145,6 +142,7 @@ namespace ExpressPackingMonitoring.ViewModels
                         _playbackWindow = null;
                 };
                 playbackWindow.Show();
+                _ = FinalizePlaybackStorageAsync(playbackWindow, folderPath);
             }
             catch (Exception ex)
             {
@@ -154,7 +152,145 @@ namespace ExpressPackingMonitoring.ViewModels
                 RuntimeLog.Error("Playback", "打开回放窗口失败", ex);
                 AppDialog.Error(null, $"打开回放窗口失败：{ex.Message}", "回放错误");
             }
+            return Task.CompletedTask;
         }
+
+        private string ResolvePlaybackStoragePath() =>
+            ResolvePlaybackStoragePath(Config, IsRecordingWorkstation);
+
+        internal static string ResolvePlaybackStoragePath(
+            AppConfig config,
+            bool isRecordingWorkstation)
+        {
+            if (isRecordingWorkstation)
+            {
+                StorageLocation location =
+                    RecordingWorkstationCachePolicy.GetConfiguredLocation(config);
+                if (location != null)
+                    return NormalizeStoragePath(location.Path);
+            }
+
+            List<StorageLocation> locations = (config.StorageLocations ?? [])
+                .Where(location => !string.IsNullOrWhiteSpace(location.Path))
+                .OrderBy(location => location.Priority)
+                .ToList();
+            StorageLocation localLocation =
+                locations.FirstOrDefault(location =>
+                    !location.IsBackupTarget
+                    && !IsConfiguredNetworkPath(location.Path))
+                ?? locations.FirstOrDefault(location =>
+                    !IsConfiguredNetworkPath(location.Path))
+                ?? locations.FirstOrDefault(location =>
+                    !location.IsBackupTarget)
+                ?? locations.FirstOrDefault();
+            return NormalizeStoragePath(
+                localLocation?.Path ?? AppConfig.DefaultStoragePath);
+        }
+
+        private static bool IsConfiguredNetworkPath(string path)
+        {
+            string normalized = (path ?? "").Trim();
+            if (!normalized.StartsWith(@"\\", StringComparison.Ordinal))
+                return false;
+            return !normalized.StartsWith(@"\\?\", StringComparison.Ordinal)
+                || normalized.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private async Task FinalizePlaybackStorageAsync(
+            PlaybackWindow playbackWindow,
+            string fallbackPath)
+        {
+            try
+            {
+                AppConfig storageConfig = CapturePlaybackStorageConfig();
+                bool isRecordingWorkstation = IsRecordingWorkstation;
+                PlaybackStorageContext context = await Task.Run(() =>
+                {
+                    string resolvedPath = fallbackPath;
+                    bool resolved = false;
+                    try
+                    {
+                        resolvedPath = ResolveBestStoragePlan(
+                            storageConfig,
+                            isRecordingWorkstation).WorkingRootPath;
+                        resolved = !string.IsNullOrWhiteSpace(resolvedPath);
+                    }
+                    catch (Exception ex)
+                    {
+                        RuntimeLog.Warn(
+                            "Playback",
+                            $"后台解析回放存储位置失败，继续使用配置路径：{ex.Message}");
+                    }
+
+                    if (!resolved)
+                        resolvedPath = fallbackPath;
+                    VideoFolderImportService importService = null;
+                    bool importServiceFailed = false;
+                    if (resolved)
+                    {
+                        try
+                        {
+                            importService = CreateVideoImportService(
+                                resolvedPath,
+                                storageConfig);
+                        }
+                        catch (Exception ex)
+                        {
+                            importServiceFailed = true;
+                            RuntimeLog.Warn(
+                                "Playback",
+                                $"回放导入服务准备失败：{ex.Message}");
+                        }
+                    }
+                    return new PlaybackStorageContext(
+                        resolvedPath,
+                        importService,
+                        StorageUnavailable: !resolved,
+                        ImportUnavailable: importServiceFailed);
+                });
+                playbackWindow.ApplyPlaybackStorageContext(
+                    context.FolderPath,
+                    context.ImportService,
+                    context.StorageUnavailable,
+                    context.ImportUnavailable);
+            }
+            catch (Exception ex)
+            {
+                RuntimeLog.Warn(
+                    "Playback",
+                    $"回放存储服务后台准备失败：{ex.Message}");
+                playbackWindow.ApplyPlaybackStorageContext(
+                    fallbackPath,
+                    importService: null,
+                    storageUnavailable: true,
+                    importUnavailable: false);
+            }
+        }
+
+        private AppConfig CapturePlaybackStorageConfig() =>
+            new()
+            {
+                DeploymentPreset = Config.DeploymentPreset,
+                NodeId = Config.NodeId,
+                NodeName = Config.NodeName,
+                StorageLocations = (Config.StorageLocations ?? [])
+                    .Select(location => new StorageLocation
+                    {
+                        Path = location.Path,
+                        Priority = location.Priority,
+                        ReserveGB = location.ReserveGB,
+                        IsBackupTarget = location.IsBackupTarget,
+                        VolumeId = location.VolumeId,
+                        LastVerifiedAt = location.LastVerifiedAt
+                    })
+                    .ToList()
+            };
+
+        private sealed record PlaybackStorageContext(
+            string FolderPath,
+            VideoFolderImportService ImportService,
+            bool StorageUnavailable,
+            bool ImportUnavailable);
 
         private async Task<string> BuildWebClipUrlAsync(VideoItem video)
         {
