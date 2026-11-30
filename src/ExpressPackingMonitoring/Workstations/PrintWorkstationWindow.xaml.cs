@@ -84,6 +84,7 @@ public partial class PrintWorkstationWindow : Window
     private bool _deploymentSetupPersisted;
     private bool _testOrderSending;
     private bool _purposeSwitchPending;
+    private bool _settingsOpening;
     private readonly ModeTransitionGate _modeTransitionGate = new();
     private string CurrentDeploymentPreset =>
         DeploymentPresets.Normalize(_config.DeploymentPreset);
@@ -487,40 +488,60 @@ public partial class PrintWorkstationWindow : Window
 
     private async void OpenSettings_Click(object sender, RoutedEventArgs e)
     {
-        AppConfig clonedConfig =
-            JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(_config)) ?? new AppConfig();
-        var context = new SettingsContext
+        if (_settingsOpening)
+            return;
+
+        _settingsOpening = true;
+        SettingsButton.IsEnabled = false;
+        try
         {
-            Capabilities = SettingsCapabilities.ForPreset(DeploymentPresets.MobileBackupHost),
-            AvailablePurposes =
-            [
-                new DeploymentPurposeOption(
-                    DeploymentPresets.MobileBackupHost,
-                    DeploymentPresets.GetDisplayName(DeploymentPresets.MobileBackupHost))
-            ],
-            ApplyAsync = ApplySettingsAsync,
-            ConnectionAddressProvider = () => _host.IsLanAvailable ? _host.LanAccessUrl : _host.LocalPlaybackUrl,
-            ShowMobileConnection = ShowMobileConnection,
-            CopyMobileConnectionUrl = CopyMobileConnectionUrl,
-            OpenUserscriptGuide = OpenUserscriptGuide,
-            OpenExtensionMarket = OpenExtensionMarket,
-            GetExtensionAuthorizations = _host.GetExtensionAuthorizations,
-            RevokeExtensionAuthorization = _host.RevokeExtensionAuthorization,
-            ShowToast = (message, severity) => ShowToast(message, severity),
-            PreviewManualCleanupAsync = _host.PreviewManualCleanupAsync,
-            RunManualCleanupAsync = _host.RunManualCleanupAsync,
-            ToastSource = ToastState
-        };
-        StorageUsageSnapshot usage = await _host.GetStorageUsageAsync();
-        var window = new SettingsWindow(
-            context,
-            clonedConfig,
-            usage.UsagePercent,
-            StorageUsageCalculator.Format(usage, _host.Database))
+            AppConfig clonedConfig =
+                JsonSerializer.Deserialize<AppConfig>(JsonSerializer.Serialize(_config)) ?? new AppConfig();
+            var context = new SettingsContext
+            {
+                Capabilities = SettingsCapabilities.ForPreset(DeploymentPresets.MobileBackupHost),
+                AvailablePurposes =
+                [
+                    new DeploymentPurposeOption(
+                        DeploymentPresets.MobileBackupHost,
+                        DeploymentPresets.GetDisplayName(DeploymentPresets.MobileBackupHost))
+                ],
+                ApplyAsync = ApplySettingsAsync,
+                ConnectionAddressProvider = () => _host.IsLanAvailable ? _host.LanAccessUrl : _host.LocalPlaybackUrl,
+                ShowMobileConnection = ShowMobileConnection,
+                CopyMobileConnectionUrl = CopyMobileConnectionUrl,
+                OpenUserscriptGuide = OpenUserscriptGuide,
+                OpenExtensionMarket = OpenExtensionMarket,
+                GetExtensionAuthorizations = _host.GetExtensionAuthorizations,
+                RevokeExtensionAuthorization = _host.RevokeExtensionAuthorization,
+                ShowToast = (message, severity) => ShowToast(message, severity),
+                PreviewManualCleanupAsync = _host.PreviewManualCleanupAsync,
+                RunManualCleanupAsync = _host.RunManualCleanupAsync,
+                ToastSource = ToastState
+            };
+            StorageUsageSnapshot usage = await _host.GetStorageUsageAsync();
+            var window = new SettingsWindow(
+                context,
+                clonedConfig,
+                usage.UsagePercent,
+                StorageUsageCalculator.Format(usage, _host.Database))
+            {
+                Owner = this
+            };
+            window.ShowDialog();
+        }
+        catch (Exception ex)
         {
-            Owner = this
-        };
-        window.ShowDialog();
+            RuntimeLog.Error("Settings", "打开备份主机设置失败", ex);
+            ShowToast(
+                AppLanguage.Format("打开设置失败：{0}", ex.Message),
+                ToastSeverity.Error);
+        }
+        finally
+        {
+            _settingsOpening = false;
+            SettingsButton.IsEnabled = true;
+        }
     }
 
     private void ConnectPhone_Click(object sender, RoutedEventArgs e)

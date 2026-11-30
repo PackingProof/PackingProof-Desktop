@@ -274,6 +274,32 @@ public sealed class UiResponsivenessArchitectureTests
     }
 
     [Fact]
+    public void BackupHostSettingsOpeningIsSingleFlight()
+    {
+        string source = ReadProjectFile(
+            "Workstations",
+            "PrintWorkstationWindow.xaml.cs");
+        int methodStart = source.IndexOf(
+            "private async void OpenSettings_Click",
+            StringComparison.Ordinal);
+        int methodEnd = source.IndexOf(
+            "private void ConnectPhone_Click",
+            methodStart,
+            StringComparison.Ordinal);
+
+        Assert.True(methodStart >= 0);
+        Assert.True(methodEnd > methodStart);
+        string method = source[methodStart..methodEnd];
+
+        Assert.Contains("if (_settingsOpening)", method, StringComparison.Ordinal);
+        Assert.Contains("_settingsOpening = true;", method, StringComparison.Ordinal);
+        Assert.Contains("SettingsButton.IsEnabled = false;", method, StringComparison.Ordinal);
+        Assert.Contains("await _host.GetStorageUsageAsync();", method, StringComparison.Ordinal);
+        Assert.Contains("_settingsOpening = false;", method, StringComparison.Ordinal);
+        Assert.Contains("SettingsButton.IsEnabled = true;", method, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void UiHeartbeatLogsLongStallsEvenWhenPreviewIsDisabled()
     {
         string source = ReadProjectFile(
